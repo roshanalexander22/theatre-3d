@@ -6,7 +6,7 @@ import { rng } from '../world/layout.js';
 import { drawMoviePoster } from '../world/textures.js';
 import { MOVIES } from '../world/theatres.js';
 
-function drawTheatreMap(cv, { layout, seat, vip }) {
+function drawTheatreMap(cv, { layout, seat, seats, vip }) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const W = 220, H = 190;
   cv.width = W * dpr; cv.height = H * dpr;
@@ -20,6 +20,8 @@ function drawTheatreMap(cv, { layout, seat, vip }) {
   c.stroke();
 
   if (layout && layout.ROWS) {
+    const selList = Array.isArray(seats) && seats.length ? seats : (seat ? [seat] : []);
+    const selKeys = new Set(selList.map((s) => `${s.row}:${s.col}`));
     const rows = layout.ROWS;
     const totalCols = layout.HALL.totalCols || 28;
     const padX = 24, padTop = 20, padBot = 36;
@@ -28,16 +30,16 @@ function drawTheatreMap(cv, { layout, seat, vip }) {
     const totalRowsH = rows.length * cellH;
     const y0 = padTop + Math.max(0, (H - padTop - padBot - totalRowsH) * 0.45);
 
-    let selX = W / 2, selY = 26;
+    const selPts = [];
     rows.forEach((r, rIdx) => {
       const y = y0 + rIdx * cellH;
       for (const col of r.cols) {
         const x = padX + (col - 1) * cellW;
         const isAvail = r.avail?.includes(col);
-        const isSel = !vip && seat && seat.row === r.row && seat.col === col;
+        const isSel = !vip && selKeys.has(`${r.row}:${col}`);
         c.fillStyle = isSel ? '#ff8a1f' : isAvail ? '#22c38e' : 'rgba(255,255,255,0.22)';
         c.fillRect(x + 0.5, y + 0.5, Math.max(2, cellW - 1.2), Math.max(2, cellH - 1.4));
-        if (isSel) { selX = x + cellW / 2; selY = y + cellH / 2; }
+        if (isSel) selPts.push([x + cellW / 2, y + cellH / 2]);
       }
     });
 
@@ -47,13 +49,25 @@ function drawTheatreMap(cv, { layout, seat, vip }) {
     c.closePath();
     c.fillStyle = '#7ad7ff'; c.fill();
 
-    if (vip) { selX = W / 2; selY = y0 - 4; }
-    c.beginPath(); c.moveTo(selX, selY); c.lineTo(W / 2, scrY);
-    c.strokeStyle = 'rgba(255, 160, 60, 0.75)'; c.lineWidth = 1.4; c.setLineDash([3, 3]); c.stroke(); c.setLineDash([]);
+    if (vip) {
+      const vipCount = Math.max(1, selList.length);
+      for (let vi = 0; vi < vipCount; vi++) {
+        selPts.push([W / 2 + (vi - (vipCount - 1) / 2) * 14, y0 - 4]);
+      }
+    }
+    if (!selPts.length) selPts.push([W / 2, 26]);
 
-    c.shadowColor = '#ff7a1a'; c.shadowBlur = 10;
-    c.fillStyle = '#ff922b'; c.fillRect(selX - 4, selY - 4, 8, 8);
-    c.shadowBlur = 0; c.strokeStyle = '#fff'; c.lineWidth = 1.2; c.strokeRect(selX - 4, selY - 4, 8, 8);
+    c.strokeStyle = 'rgba(255, 160, 60, 0.75)'; c.lineWidth = 1.4; c.setLineDash([3, 3]);
+    for (const [sx, sy] of selPts) {
+      c.beginPath(); c.moveTo(sx, sy); c.lineTo(W / 2, scrY); c.stroke();
+    }
+    c.setLineDash([]);
+
+    for (const [sx, sy] of selPts) {
+      c.shadowColor = '#ff7a1a'; c.shadowBlur = 10;
+      c.fillStyle = '#ff922b'; c.fillRect(sx - 4, sy - 4, 8, 8);
+      c.shadowBlur = 0; c.strokeStyle = '#fff'; c.lineWidth = 1.2; c.strokeRect(sx - 4, sy - 4, 8, 8);
+    }
   }
 }
 

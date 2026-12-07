@@ -100,7 +100,7 @@ const COMMON_UNIFORMS = (tierColors) => ({
   uSelBlock: { value: -1 },
   uActiveBlock: { value: -1 },
   uHoverSeat: { value: -1 },
-  uSelSeat: { value: -1 },
+  uSelSeats: { value: new Float32Array(10).fill(-1) },
   uPulse: { value: 0 },
   uNear: { value: 0 },                   // 1 in first-person seat POV
 });
@@ -112,16 +112,16 @@ const TINT_GLSL = /* glsl */`
     int ti = clamp(int(tier + 0.5), 0, 3);
     vec3 catCol = ti == 0 ? uCatColors[0] : ti == 1 ? uCatColors[1] : ti == 2 ? uCatColors[2] : uCatColors[3];
     if (abs(zone - uCatStand) < 0.5 && uCatOn > 0.001) {
-      t = vec4(catCol, 0.85 * uCatOn);
-      glow = 0.2 * uCatOn;
+      t = vec4(catCol, 0.78 * uCatOn);
+      glow = 0.16 * uCatOn;
     }
     if (abs(zone - uHoverStand) < 0.5 && uHoverAmt > 0.001) {
       t = vec4(catCol, 0.82 * uHoverAmt);
       glow = 0.28 * uHoverAmt;
     }
     if (abs(block - uHoverBlock) < 0.5) {
-      t = vec4(mix(catCol, vec3(1.0), 0.35), max(t.w, 0.88));
-      glow = 0.45;
+      t = vec4(mix(catCol, vec3(1.0, 0.92, 0.58), 0.55), 0.96);
+      glow = 0.72;
     }
     if (abs(block - uSelBlock) < 0.5) {
       t = vec4(mix(catCol, vec3(1.0), 0.55), max(t.w, 0.72));
@@ -142,7 +142,7 @@ function patchViewer(mat, uniforms) {
         uniform float uTime; uniform float uReaction;
         uniform float uCatOn; uniform float uCatStand; uniform vec3 uCatColors[4];
         uniform float uHoverStand; uniform float uHoverAmt; uniform float uHoverBlock; uniform float uSelBlock;
-        uniform float uActiveBlock; uniform float uHoverSeat; uniform float uSelSeat; uniform float uPulse;
+        uniform float uActiveBlock; uniform float uHoverSeat; uniform float uSelSeats[10]; uniform float uPulse;
         uniform float uNear;
         varying vec3 vCol; varying vec4 vTint; varying float vGlow; varying float vViewD;
         ${TINT_GLSL}
@@ -235,7 +235,7 @@ function patchSeat(mat, uniforms) {
         attribute float aPart; attribute vec4 aMeta; attribute float aSeat;
         uniform float uTime; uniform float uCatOn; uniform float uCatStand; uniform vec3 uCatColors[4];
         uniform float uHoverStand; uniform float uHoverAmt; uniform float uHoverBlock; uniform float uSelBlock;
-        uniform float uActiveBlock; uniform float uHoverSeat; uniform float uSelSeat; uniform float uPulse;
+        uniform float uActiveBlock; uniform float uHoverSeat; uniform float uSelSeats[10]; uniform float uPulse;
         varying vec3 vCol; varying vec4 vTint; varying float vGlow;
         ${TINT_GLSL}
       `)
@@ -258,9 +258,13 @@ function patchSeat(mat, uniforms) {
           vTint = free > 0.5 ? vec4(1.0, 0.92, 0.48, 1.0) : vec4(1.0, 0.35, 0.45, 0.9);
           vGlow = free > 0.5 ? 1.55 : 0.65;
         }
-        if (abs(aSeat - uSelSeat) < 0.5) {
+        bool isSel = false;
+        for (int si = 0; si < 10; si++) {
+          if (abs(aSeat - uSelSeats[si]) < 0.5) { isSel = true; break; }
+        }
+        if (isSel) {
           vTint = vec4(1.0, 0.82, 0.22, 1.0);
-          vGlow = 1.3 + 0.55 * uPulse;
+          vGlow = 1.35 + 0.55 * uPulse;
         }
       `);
 

@@ -1,6 +1,6 @@
 // HUD: door-entrance theatre reveal, production BookMyShow header bar, venue/screen popover,
 // step header, glass tooltips, category legend, "your seat" pill, actions, back button, and loader.
-import { money } from '../config.js';
+import { money, MAX_TICKETS } from '../config.js';
 import { SHOWTIMES, MOVIES, THEATRES } from '../world/theatres.js';
 import { mountEmblems } from './emblem.js';
 
@@ -12,18 +12,42 @@ export function createHud() {
 
   const step = $('#step'), tip = $('#tip'), legend = $('#legend'), pill = $('#pill');
   const actions = $('#actions'), back = $('#back'), hint = $('#hint');
-  const intro = $('#intro'), cinemaBar = $('#cinemaBar'), venuePop = $('#venuePopover');
+  const intro = $('#intro'), cinemaBar = $('#cinemaBar'), venuePop = $('#venuePopover'), qtyPop = $('#qtyPopover');
   let stepTimer = 0, curStep = '';
+
+  function closeAllPopovers() {
+    venuePop?.classList.remove('on');
+    $('#venueSwitchBtn')?.classList.remove('active');
+    qtyPop?.classList.remove('on');
+    $('#ticketQtyBtn')?.classList.remove('active');
+  }
 
   $('#venueSwitchBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    const on = venuePop.classList.toggle('on');
-    $('#venueSwitchBtn').classList.toggle('active', on);
+    const was = venuePop.classList.contains('on');
+    closeAllPopovers();
+    if (!was) {
+      venuePop.classList.add('on');
+      $('#venueSwitchBtn').classList.add('active');
+    }
   });
   $('#vpClose')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    venuePop.classList.remove('on');
-    $('#venueSwitchBtn')?.classList.remove('active');
+    closeAllPopovers();
+  });
+
+  $('#ticketQtyBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const was = qtyPop.classList.contains('on');
+    closeAllPopovers();
+    if (!was) {
+      qtyPop.classList.add('on');
+      $('#ticketQtyBtn').classList.add('active');
+    }
+  });
+  $('#qpClose')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeAllPopovers();
   });
 
   function setLegendTiers(tiers) {
@@ -91,6 +115,28 @@ export function createHud() {
     }
   }
 
+  function setTicketQty(targetQty, selectedCount = 0, onSelectQty) {
+    const qtyBtn = $('#ticketQtyBtn');
+    const displayN = selectedCount > 0 ? selectedCount : targetQty;
+    if (qtyBtn) {
+      qtyBtn.textContent = displayN === 1 ? '1 Ticket' : `${displayN} Tickets`;
+    }
+    const qpGrid = $('#qpGrid');
+    if (qpGrid && onSelectQty) {
+      qpGrid.innerHTML = Array.from({ length: MAX_TICKETS }, (_, i) => i + 1)
+        .map((n) => `<button type="button" class="qp-num ${n === targetQty ? 'on' : ''}" data-q="${n}">${n}</button>`)
+        .join('');
+      qpGrid.querySelectorAll('.qp-num').forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const n = Number(btn.dataset.q);
+          closeAllPopovers();
+          onSelectQty(n);
+        };
+      });
+    }
+  }
+
   const api = {
     intro: {
       in() { intro.style.display = ''; intro.classList.remove('out'); intro.classList.add('in'); },
@@ -99,10 +145,8 @@ export function createHud() {
     setDoorTitle,
     logo(on) { $('.logo').classList.toggle('on', on); },
     bar(on) { cinemaBar.classList.toggle('on', on); },
-    closePopovers() {
-      venuePop?.classList.remove('on');
-      $('#venueSwitchBtn')?.classList.remove('active');
-    },
+    closePopovers: closeAllPopovers,
+    setTicketQty,
     setCinemaMeta: renderCinemaBar,
     setLegendTiers,
     step(k, t) {
@@ -133,8 +177,11 @@ export function createHud() {
       shake() { tip.classList.remove('shake'); void tip.offsetWidth; tip.classList.add('shake'); },
     },
     legend(on) { legend.classList.toggle('on', on); },
-    pill(on, small, big, done = false) {
+    pill(on, small, big, done = false, { count = 1, aboveActions = false } = {}) {
       pill.classList.toggle('on', on);
+      pill.classList.toggle('above-actions', !!aboveActions);
+      const nEl = pill.querySelector('.pill-n');
+      if (nEl) nEl.textContent = String(count);
       if (small !== undefined) pill.querySelector('small').textContent = small;
       if (big !== undefined) {
         const b = pill.querySelector('b');

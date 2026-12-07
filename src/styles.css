@@ -65,7 +65,14 @@ button { font: inherit; color: inherit; }
 
 /* ------------------------------------------------------------------ HUD */
 #ui { position: fixed; inset: 0; pointer-events: none; z-index: 6; }
-#ui > * { pointer-events: auto; }
+#ui > * { pointer-events: none; }
+#ui > .cinema-bar.on,
+#ui > .venue-pop.on,
+#ui > .qty-pop.on,
+#ui > .back.on,
+#ui > .ticket-wrap.on,
+#ui > .actions.on,
+#ui > .blueprint.on { pointer-events: auto; }
 
 .cinema-bar {
   position: absolute; left: 50%; top: 12px; transform: translate(-50%, -14px);
@@ -98,7 +105,8 @@ button { font: inherit; color: inherit; }
 .st-chip small { font: 600 7.5px/1.1 var(--ui-font); letter-spacing: 0.04em; opacity: 0.82; white-space: nowrap; }
 .st-chip:hover { transform: translateY(-1px); }
 .cb-tools { display: flex; align-items: center; gap: 7px; flex: none; }
-.cb-tickets { font: 600 11px/1 var(--ui-font); padding: 6px 10px; border-radius: 7px; border: 1px solid rgba(255, 93, 138, 0.55); color: #ff8fb0; white-space: nowrap; }
+.cb-tickets { font: 600 11px/1 var(--ui-font); padding: 6px 10px; border-radius: 7px; border: 1px solid rgba(255, 93, 138, 0.55); background: rgba(255, 93, 138, 0.12); color: #ff8fb0; white-space: nowrap; cursor: pointer; transition: background .2s, border-color .2s; }
+.cb-tickets:hover, .cb-tickets.active { background: rgba(255, 93, 138, 0.28); border-color: #ff8fb0; color: #fff; }
 .cb-btn {
   padding: 6px 11px; border-radius: 7px; border: 1px solid rgba(34, 195, 142, 0.7);
   background: rgba(34, 195, 142, 0.16); color: #8cf5cf; font: 600 11px/1 var(--ui-font);
@@ -107,6 +115,28 @@ button { font: inherit; color: inherit; }
 .cb-btn:hover, .cb-btn.active { background: rgba(34, 195, 142, 0.34); border-color: #5ef5be; color: #fff; }
 .cb-btn.ghost { border-color: var(--line); background: rgba(255,255,255,0.07); color: var(--mute); }
 .cb-btn.ghost:hover, .cb-btn.ghost.active { background: rgba(255,255,255,0.18); color: #fff; }
+
+/* Ticket Quantity Selector Popover */
+.qty-pop {
+  position: absolute; right: 16px; top: 72px; width: min(320px, 92vw);
+  padding: 14px; border-radius: 16px;
+  background: rgba(16, 18, 26, 0.94); border: 1px solid rgba(255,255,255,0.2);
+  backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+  display: flex; flex-direction: column; gap: 10px;
+  opacity: 0; transform: translateY(-8px) scale(0.97); pointer-events: none;
+  transition: opacity .25s, transform .25s; z-index: 9;
+}
+.qty-pop.on { opacity: 1; transform: none; pointer-events: auto; }
+.qp-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; }
+.qp-num {
+  height: 36px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(255,255,255,0.05); font: 700 13px/1 var(--ui-font); color: #fff;
+  cursor: pointer; transition: background .15s, border-color .15s, transform .12s;
+}
+.qp-num:hover { background: rgba(255, 93, 138, 0.22); border-color: rgba(255, 93, 138, 0.65); transform: translateY(-1px); }
+.qp-num.on { background: #ef4136; border-color: #ff7aa0; color: #fff; box-shadow: 0 0 12px rgba(239, 65, 54, 0.45); }
+.qp-note { font: 500 10.5px/1.35 var(--ui-font); color: var(--mute); }
 
 /* Venue & Movie Selector Popover */
 .venue-pop {
@@ -212,11 +242,12 @@ button { font: inherit; color: inherit; }
 
 /* your seat pill */
 .pill {
-  position: absolute; left: 50%; bottom: clamp(42px, 6.5vh, 74px); display: flex; align-items: center; gap: 12px; min-width: 230px;
+  position: absolute; left: 50%; bottom: clamp(42px, 6.5vh, 74px); display: flex; align-items: center; gap: 12px; min-width: 230px; max-width: min(520px, 90vw);
   padding: 10px 22px 10px 12px; border-radius: 14px; background: rgba(16, 17, 22, 0.84); border: 1px solid rgba(255,255,255,0.22);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 12px 34px rgba(0,0,0,0.45);
-  opacity: 0; transform: translate(-50%, 16px); transition: opacity .45s, transform .45s cubic-bezier(.2,.9,.3,1.2); pointer-events: none;
+  opacity: 0; transform: translate(-50%, 16px); transition: opacity .45s, transform .45s cubic-bezier(.2,.9,.3,1.2), bottom .35s cubic-bezier(.2,.9,.3,1); pointer-events: none;
 }
+.pill.above-actions { bottom: clamp(104px, 12.5vh, 134px); }
 .pill.on { opacity: 1; transform: translate(-50%, 0); }
 .pill-n { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid rgba(255,255,255,0.75); font: 700 13px/1 var(--ui-font); }
 .pill.done .pill-n { background: var(--gold); border-color: var(--gold); color: #1b1404; }
@@ -403,7 +434,7 @@ button { font: inherit; color: inherit; }
 
 /* ------------------------------------------------------------------ loader */
 #loader { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: radial-gradient(ellipse at 50% 40%, #121a2e 0%, #05070c 70%); transition: opacity .8s, visibility .8s; }
-#loader.done { opacity: 0; visibility: hidden; }
+#loader.done { opacity: 0; visibility: hidden; pointer-events: none; }
 .ld-logo { width: 96px; animation: ldPulse 1.8s ease-in-out infinite; }
 .ld-logo svg { width: 100%; height: auto; display: block; }
 @keyframes ldPulse { 50% { transform: scale(1.06); filter: drop-shadow(0 0 18px rgba(120,160,255,0.5)); } }
@@ -418,7 +449,7 @@ button { font: inherit; color: inherit; }
 @media (max-width: 760px) {
   .cinema-bar { left: 10px; right: 10px; transform: translate(0, -14px); max-width: none; padding: 7px 10px; }
   .cinema-bar.on { transform: none; }
-  .cb-tickets, .cb-cert { display: none; }
+  .cb-cert { display: none; }
   .legend { flex-wrap: wrap; justify-content: center; width: 94vw; gap: 8px; }
   .legend .lp { padding: 9px 13px; font-size: 12px; }
   .actions { flex-direction: column; width: 86vw; gap: 10px; }

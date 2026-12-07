@@ -1,6 +1,9 @@
 // Global branding, currency, and fallback configuration for Theatre 3D.
+export const MAX_TICKETS = 10; // BookMyShow standard maximum per booking transaction
+
 export const CONFIG = {
   title: 'BookMyShow 3D · Choose your seat',
+  maxTickets: MAX_TICKETS,
   event: {
     kicker: 'BOOKMYSHOW 3D EXPERIENCE',
     line: 'ENTERING AUDITORIUM',

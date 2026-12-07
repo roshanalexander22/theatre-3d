@@ -31,10 +31,21 @@
       </div>
       <div class="cb-times" id="showtimes"></div>
       <div class="cb-tools">
-        <span class="cb-tickets">1 Ticket</span>
+        <button id="ticketQtyBtn" class="cb-tickets" type="button" title="Select number of tickets (max 10)">1 Ticket</button>
         <button id="toggle2d" class="cb-btn" type="button">2D Chart</button>
         <button id="venueSwitchBtn" class="cb-btn ghost" type="button" title="Change Screen or Movie">Screen</button>
       </div>
+    </div>
+
+    <!-- BookMyShow Multi-Seat Ticket Quantity Popover (max 10 tickets) -->
+    <div id="qtyPopover" class="qty-pop" aria-label="How many seats">
+      <div class="vp-head">
+        <b>How Many Seats?</b>
+        <button id="qpClose" class="bp-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="vp-label">SELECT 1 TO 10 TICKETS (BOOKMYSHOW MAX)</div>
+      <div class="qp-grid" id="qpGrid"></div>
+      <div class="qp-note">Click seats in 3D or the 2D chart to add or remove up to 10 tickets.</div>
     </div>
 
     <!-- Clean Venue & Movie Selector Popover -->

@@ -16,7 +16,9 @@ export function createBlueprint({ onSelectSeat, onHoverSeat }) {
 
   closeBtn.onclick = () => toggle(false);
 
-  function renderLayout(layout, selectedSeat = null) {
+  function renderLayout(layout, selectedSeats = []) {
+    const selList = Array.isArray(selectedSeats) ? selectedSeats : (selectedSeats ? [selectedSeats] : []);
+    const selSet = new Set(selList.map((s) => s.i));
     formatEl.textContent = layout.HALL.profile.badge;
     titleEl.textContent = layout.HALL.spec.name;
     seatEls = new Map();
@@ -41,9 +43,9 @@ export function createBlueprint({ onSelectSeat, onHoverSeat }) {
         if (!s) {
           html += `<span class="bp-gap"></span>`;
         } else {
-          const sel = selectedSeat && selectedSeat.i === s.i;
+          const sel = selSet.has(s.i);
           const cls = sel ? 'sel' : s.free ? 'avail' : 'sold';
-          html += `<button type="button" class="bp-seat ${cls}" data-si="${s.i}" title="Row ${s.row} · Seat ${s.num} (${s.free ? 'Available' : 'Sold'})">${s.num}</button>`;
+          html += `<button type="button" class="bp-seat ${cls}" data-si="${s.i}" title="Row ${r.row} · Seat ${s.num} (${s.free ? 'Available' : 'Sold'})">${s.num}</button>`;
         }
       }
       html += `</div></div>`;
@@ -75,9 +77,12 @@ export function createBlueprint({ onSelectSeat, onHoverSeat }) {
     if (seat && seatEls.has(seat.i)) seatEls.get(seat.i).classList.add('hover3d');
   }
 
-  function highlightSelected(seat) {
+  function highlightSelected(seats) {
     seatEls.forEach((el) => el.classList.remove('sel'));
-    if (seat && seatEls.has(seat.i)) seatEls.get(seat.i).classList.add('sel');
+    const list = Array.isArray(seats) ? seats : (seats ? [seats] : []);
+    for (const s of list) {
+      if (s && seatEls.has(s.i)) seatEls.get(s.i).classList.add('sel');
+    }
   }
 
   function toggle(force) {

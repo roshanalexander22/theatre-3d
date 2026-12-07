@@ -1,7 +1,7 @@
 import './styles.css';
 import * as THREE from 'three';
 
-import { CONFIG, money } from './config.js';
+import { CONFIG, MAX_TICKETS, money } from './config.js';
 import { THEATRES, SHOWTIMES, MOVIES, parseBookMyShowPayload } from './world/theatres.js';
 import { buildTheatreLayout } from './world/layout.js';
 import { setAnisotropy } from './world/textures.js';
@@ -147,12 +147,16 @@ async function boot() {
 
   // ---------------------------------------------------------------- camera + state
   const rig = new CameraRig(camera, layout.HALL);
+  const urlQty = Math.min(MAX_TICKETS, Math.max(1, parseInt(params.get('tickets') || '1', 10) || 1));
   const state = {
     step: 'boot',
     zone: null,
     block: null,
     seat: null,
+    seats: [],
     chair: null,
+    chairs: [],
+    targetQty: urlQty,
     hoverZone: null,
     hoverBlock: null,
     hoverSeat: null,
@@ -164,6 +168,103 @@ async function boot() {
     bookingSource: null,
   };
 
+  function sortSeats(list) {
+    const rOrder = new Map(layout.ROWS.map((r, idx) => [r.row, idx]));
+    return [...list].sort((a, b) => (rOrder.get(a.row) ?? 0) - (rOrder.get(b.row) ?? 0) || a.col - b.col);
+  }
+
+  function formatSeatSummary(list) {
+    if (!list.length) return 'Pick seats';
+    const sorted = sortSeats(list);
+    if (sorted.length <= 4) return sorted.map((s) => `${s.row}${s.num}`).join(', ');
+    return `${sorted.slice(0, 3).map((s) => `${s.row}${s.num}`).join(', ')} +${sorted.length - 3}`;
+  }
+
+  function seatTotalPrice(list) {
+    return list.reduce((sum, s) => sum + (s.price || 0), 0);
+  }
+
+  function syncSeatSelectionUi() {
+    const arr = audience.uniforms.uSelSeats.value;
+    for (let i = 0; i < MAX_TICKETS; i++) {
+      arr[i] = i < state.seats.length ? state.seats[i].i : -1;
+    }
+    state.seat = state.seats[0] || null;
+    blueprint.highlightSelected(state.seats);
+    hud.setTicketQty(state.targetQty, state.seats.length, setTargetQty);
+  }
+
+  function setTargetQty(q) {
+    state.targetQty = Math.min(MAX_TICKETS, Math.max(1, q));
+    if (state.seats.length > state.targetQty) {
+      state.seats = state.seats.slice(0, state.targetQty);
+      syncSeatSelectionUi();
+      refreshStepSelectionUi();
+    } else {
+      hud.setTicketQty(state.targetQty, state.seats.length, setTargetQty);
+    }
+  }
+
+  function pickContiguousRowSeats(anchor, desiredCount) {
+    const rowObj = layout.ROWS.find((r) => r.row === anchor.row);
+    if (!rowObj || !rowObj.seats) return [anchor];
+    const rowSeats = [...rowObj.seats].sort((a, b) => a.col - b.col);
+    const idx = rowSeats.findIndex((x) => x.i === anchor.i);
+    if (idx < 0) return [anchor];
+    const picked = [anchor];
+    let r = idx + 1, l = idx - 1;
+    let lastRight = anchor.col, lastLeft = anchor.col;
+    while (picked.length < desiredCount) {
+      let moved = false;
+      if (r < rowSeats.length && rowSeats[r].free && rowSeats[r].col - lastRight === 1) {
+        picked.push(rowSeats[r]);
+        lastRight = rowSeats[r].col;
+        r++;
+        moved = true;
+      }
+      if (picked.length < desiredCount && l >= 0 && rowSeats[l].free && lastLeft - rowSeats[l].col === 1) {
+        picked.unshift(rowSeats[l]);
+        lastLeft = rowSeats[l].col;
+        l--;
+        moved = true;
+      }
+      if (!moved) break;
+    }
+    return picked;
+  }
+
+  function refreshStepSelectionUi() {
+    if (state.step === 'block' && state.block) {
+      const n = state.seats.length;
+      if (n > 0) {
+        const total = seatTotalPrice(state.seats);
+        hud.pill(true, `${n} of ${MAX_TICKETS} selected · ${money(total)}`, formatSeatSummary(state.seats), true, { count: n, aboveActions: true });
+        hud.actions([
+          { label: 'Clear', kind: 'ghost', onClick: () => { state.seats = []; syncSeatSelectionUi(); refreshStepSelectionUi(); } },
+          { label: `Preview Screen (${n})`, kind: 'gold', onClick: () => goSeat(state.seats) },
+        ]);
+        hud.hint(n >= MAX_TICKETS ? `Maximum ${MAX_TICKETS} tickets reached · click a selected seat to deselect` : 'Click more green seats (up to 10) or preview screen view');
+      } else {
+        hud.pill(true, `Select up to ${MAX_TICKETS} seats`, state.targetQty > 1 ? `Click a seat for ${state.targetQty} tickets` : 'Pick an available green seat', false, { count: state.targetQty, aboveActions: false });
+        hud.actions(null);
+        hud.hint(mouse.touch ? 'Tap green seats (max 10)' : 'Green seats are available · click seats to add up to 10 tickets');
+      }
+    } else if (state.step === 'vip') {
+      const n = state.chairs.length;
+      if (n > 0) {
+        const total = seatTotalPrice(state.chairs);
+        hud.pill(true, `VIP Skybox · ${money(total)}`, formatSeatSummary(state.chairs), true, { count: n, aboveActions: true });
+        hud.actions([
+          { label: 'Clear', kind: 'ghost', onClick: () => { state.chairs = []; state.chair = null; vip.chairs.forEach((o) => vip.setChair(o, { sel: false })); refreshStepSelectionUi(); } },
+          { label: `Preview Screen (${n})`, kind: 'gold', onClick: () => goVipSeat(state.chairs) },
+        ]);
+      } else {
+        hud.pill(true, 'Your VIP recliner', 'Pick an orange recliner', false, { count: 1, aboveActions: false });
+        hud.actions(null);
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- 2D Seat Chart Sync + Venue/Showtime Handlers
   const blueprint = createBlueprint({
     onSelectSeat(s) {
@@ -174,15 +275,14 @@ async function boot() {
         hud.tip.shake();
         return;
       }
-      state.zone = layout.ZONES[s.zone];
-      state.block = layout.BLOCKS[s.block];
-      state.seat = s;
-      blueprint.highlightSelected(s);
-      const U = audience.uniforms;
-      U.uActiveBlock.value = s.block;
-      U.uSelSeat.value = s.i;
-      hud.pill(true, 'Your seat', `Row ${s.row} · Seat ${s.num}`, true);
-      goSeat(s);
+      toggleSeatSelection(s);
+      if (state.step === 'seat' && state.seats.length) {
+        ticket.show(seatTicket(state.seats), { docked: true });
+      } else if (state.step !== 'block' && state.seats.length) {
+        state.zone = layout.ZONES[s.zone];
+        state.block = layout.BLOCKS[s.block];
+        goSeat(state.seats);
+      }
     },
     onHoverSeat(s) {
       if (state.step === 'seat' || state.step === 'vipSeat' || state.step === 'booked') return;
@@ -209,8 +309,8 @@ async function boot() {
     curMovie = MOVIES[movieId];
     screen.setMovie(curMovie);
     syncHudMeta();
-    if (state.step === 'seat' && state.seat) ticket.show(seatTicket(state.seat), { docked: true });
-    else if (state.step === 'vipSeat' && state.chair) ticket.show(vipTicket(state.chair), { docked: true });
+    if (state.step === 'seat' && state.seats.length) ticket.show(seatTicket(state.seats), { docked: true });
+    else if (state.step === 'vipSeat' && state.chairs.length) ticket.show(vipTicket(state.chairs), { docked: true });
   }
 
   function switchTheatre(theatreId) {
@@ -224,6 +324,7 @@ async function boot() {
   function syncHudMeta() {
     const stObj = SHOWTIMES.find((s) => s.id === curShowtimeId) || SHOWTIMES[3];
     hud.setDoorTitle({ spec: { ...curSpec, profile: layout.HALL.profile }, movie: curMovie, showtime: stObj });
+    hud.setTicketQty(state.targetQty, state.seats.length, setTargetQty);
     hud.setCinemaMeta({
       spec: curSpec,
       profile: layout.HALL.profile,
@@ -234,7 +335,7 @@ async function boot() {
       onSelectTheatre: switchTheatre,
     });
     hud.setLegendTiers(layout.TIERS);
-    blueprint.renderLayout(layout, state.seat);
+    blueprint.renderLayout(layout, state.seats);
   }
   syncHudMeta();
 
@@ -275,6 +376,8 @@ async function boot() {
     renderer.shadowMap.needsUpdate = true;
 
     state.zone = state.block = state.seat = state.chair = null;
+    state.seats = [];
+    state.chairs = [];
     state.hoverZone = state.hoverBlock = state.hoverSeat = state.hoverChair = null;
     syncHudMeta();
 
@@ -425,7 +528,7 @@ async function boot() {
       const s = seatOfRayHit(h);
       if (s && s.zone === z.idx) return layout.BLOCKS[s.block];
     }
-    const stripHit = rayStripPick(z.blocks, 0.10, 0.14);
+    const stripHit = rayStripPick(z.blocks, 0.06, 0.02);
     if (stripHit) return stripHit;
     const list = z.blocks.flatMap((b) => layout.SEATS.slice(b.start, b.start + b.count));
     const s = pickNearestSeatInList(list, 28);
@@ -485,13 +588,12 @@ async function boot() {
   function goOverview({ arrived = false } = {}) {
     const U = audience.uniforms;
     state.step = 'zones';
-    state.zone = state.block = state.seat = state.chair = null;
+    state.zone = state.block = null;
     state.catOn = 0;
     U.uCatStand.value = -1; U.uHoverStand.value = -1;
-    U.uActiveBlock.value = -1; U.uSelSeat.value = -1; U.uHoverSeat.value = -1;
+    U.uActiveBlock.value = -1; U.uHoverSeat.value = -1;
     U.uHoverBlock.value = -1; U.uSelBlock.value = -1;
-    blueprint.highlightSelected(null);
-    vip.chairs.forEach((c) => vip.setChair(c, { hover: false, sel: false }));
+    syncSeatSelectionUi();
     setTip(null);
     hud.pill(false); hud.actions(null); hud.back(false);
     const arrive = () => {
@@ -513,10 +615,11 @@ async function boot() {
   function goZone(z) {
     const U = audience.uniforms;
     state.step = 'zone';
-    state.zone = z; state.block = null; state.seat = null;
+    state.zone = z; state.block = null;
     U.uHoverStand.value = z.idx;
     U.uCatStand.value = z.idx;
-    U.uActiveBlock.value = -1; U.uSelSeat.value = -1; U.uHoverSeat.value = -1; U.uSelBlock.value = -1;
+    U.uActiveBlock.value = -1; U.uHoverSeat.value = -1; U.uSelBlock.value = -1;
+    syncSeatSelectionUi();
     setTip(null);
     hud.step('', ''); hud.hint(''); hud.pill(false); hud.actions(null);
     hud.back(true, () => goOverview());
@@ -533,40 +636,62 @@ async function boot() {
   function goBlock(b) {
     const U = audience.uniforms;
     state.step = 'block';
-    state.block = b; state.seat = null;
+    state.block = b;
     state.zone = layout.ZONES[b.zone];
     state.catOn = 0;
-    U.uSelBlock.value = -1; U.uHoverBlock.value = -1; U.uSelSeat.value = -1; U.uHoverSeat.value = -1;
+    U.uSelBlock.value = -1; U.uHoverBlock.value = -1; U.uHoverSeat.value = -1;
     U.uHoverStand.value = -1; U.uCatStand.value = -1;
     U.uActiveBlock.value = b.idx;
+    syncSeatSelectionUi();
     setTip(null);
     hud.legend(false); hud.hint(''); hud.actions(null); hud.step('', '');
     hud.back(true, () => goZone(state.zone));
     mood.set('block', 1.6);
     rig.toBlock(b, () => {
-      hud.step('STEP 3 OF 3', `${b.shortId} · pick your seat`);
-      hud.pill(true, 'Your seat', 'Pick an available seat');
-      hud.hint(mouse.touch ? 'Tap a green seat' : 'Green seats are available · click one to preview screen view');
+      hud.step('STEP 3 OF 3', `${b.shortId} · up to ${MAX_TICKETS} seats`);
+      refreshStepSelectionUi();
     });
   }
 
-  function pickSeat(s) {
-    if (!s.free) { hud.tip.shake(); return; }
-    state.zone = layout.ZONES[s.zone];
-    state.block = layout.BLOCKS[s.block];
-    state.seat = s;
-    audience.uniforms.uActiveBlock.value = s.block;
-    audience.uniforms.uSelSeat.value = s.i;
-    blueprint.highlightSelected(s);
-    hud.pill(true, 'Your seat', `Row ${s.row} · Seat ${s.num}`, true);
-    setTimeout(() => { if (state.seat === s && state.step === 'block') goSeat(s); }, 550);
+  function toggleSeatSelection(s) {
+    if (!s.free) { hud.tip.shake(); return false; }
+    const existingIdx = state.seats.findIndex((x) => x.i === s.i);
+    if (existingIdx >= 0) {
+      state.seats.splice(existingIdx, 1);
+    } else if (state.seats.length === 0 && state.targetQty > 1) {
+      state.seats = pickContiguousRowSeats(s, state.targetQty);
+    } else {
+      if (state.seats.length >= MAX_TICKETS) {
+        hud.pill(true, `Limit reached (BookMyShow max ${MAX_TICKETS})`, formatSeatSummary(state.seats), true, { count: MAX_TICKETS, aboveActions: state.step === 'block' });
+        hud.tip.shake();
+        return false;
+      }
+      state.seats.push(s);
+    }
+    state.seats = sortSeats(state.seats);
+    syncSeatSelectionUi();
+    refreshStepSelectionUi();
+    return true;
   }
 
-  function seatTicket(s) {
-    const b = layout.BLOCKS[s.block];
+  function pickSeat(s) {
+    if (!toggleSeatSelection(s)) return;
+    if (state.seats.length) {
+      state.zone = layout.ZONES[s.zone];
+      state.block = layout.BLOCKS[s.block];
+      audience.uniforms.uActiveBlock.value = s.block;
+    }
+  }
+
+  function seatTicket(seatsInput) {
+    const seats = sortSeats(Array.isArray(seatsInput) ? seatsInput : (seatsInput ? [seatsInput] : []));
+    const first = seats[0];
+    const sectionNames = [...new Set(seats.map((x) => layout.BLOCKS[x.block].zoneName))];
+    const total = seatTotalPrice(seats);
     const stObj = SHOWTIMES.find((x) => x.id === curShowtimeId) || SHOWTIMES[3];
     const timeStr = curSpec.id === 'vanitha' ? stObj.time : '07:00 PM';
     const shortDate = curSpec.date.replace(/December/i, 'Dec').replace(/,\s*2026/, '');
+    const n = seats.length;
     return {
       kicker: layout.HALL.profile.badge,
       movie: curMovie,
@@ -574,20 +699,24 @@ async function boot() {
       badge: layout.HALL.profile.badge,
       showtimeLine: `${shortDate} · ${timeStr}`,
       fields: [
-        ['Section', b.zoneName],
-        ['Row · Seat', `${s.row} · ${s.num}`],
+        ['Section', sectionNames.join(' · ')],
+        [n > 1 ? `Seats (${n})` : 'Row · Seat', n > 1 ? formatSeatSummary(seats) : `${first.row} · ${first.num}`],
         ['Showtime', timeStr],
-        ['Total', money(s.price)],
+        ['Total', money(total)],
       ],
       venue: curSpec.name,
-      qty: '1 TICKET',
+      qty: n === 1 ? '1 TICKET' : `${n} TICKETS`,
       credit: 'BOOKMYSHOW 3D',
-      map: { layout, seat: s, vip: false },
-      seed: 100 + s.i,
+      map: { layout, seat: first, seats, vip: false },
+      seed: 100 + seats.reduce((acc, x) => acc + x.i, 0),
     };
   }
 
-  function vipTicket(c) {
+  function vipTicket(chairsInput) {
+    const chairs = Array.isArray(chairsInput) ? chairsInput : (chairsInput ? [chairsInput] : []);
+    const first = chairs[0];
+    const n = chairs.length;
+    const total = seatTotalPrice(chairs);
     const stObj = SHOWTIMES.find((x) => x.id === curShowtimeId) || SHOWTIMES[3];
     const timeStr = curSpec.id === 'vanitha' ? stObj.time : '07:00 PM';
     const shortDate = curSpec.date.replace(/December/i, 'Dec').replace(/,\s*2026/, '');
@@ -600,19 +729,24 @@ async function boot() {
       showtimeLine: `${shortDate} · ${timeStr}`,
       fields: [
         ['Section', 'Royal Skybox'],
-        ['Row · Seat', `${c.row} · ${c.num}`],
+        [n > 1 ? `Seats (${n})` : 'Row · Seat', n > 1 ? formatSeatSummary(chairs) : `${first.row} · ${first.num}`],
         ['Showtime', timeStr],
-        ['Total', money(c.price)],
+        ['Total', money(total)],
       ],
       venue: curSpec.name,
-      qty: CONFIG.vip.label,
+      qty: n === 1 ? CONFIG.vip.label : `${n} VIP TICKETS`,
       credit: 'BOOKMYSHOW 3D',
-      map: { layout, seat: null, vip: true },
-      seed: 900 + c.idx,
+      map: { layout, seat: null, seats: chairs, vip: true },
+      seed: 900 + chairs.reduce((acc, x) => acc + x.idx, 0),
     };
   }
 
-  function goSeat(s) {
+  function goSeat(seatsInput) {
+    const seats = sortSeats(Array.isArray(seatsInput) ? seatsInput : (seatsInput ? [seatsInput] : state.seats));
+    if (!seats.length) return;
+    state.seats = seats;
+    syncSeatSelectionUi();
+    const focal = seats[Math.floor(seats.length / 2)];
     state.step = 'seat';
     state.bookingSource = 'seat';
     setTip(null);
@@ -624,13 +758,14 @@ async function boot() {
       else goOverview();
     });
     mood.set('seat', 1.5);
-    rig.toSeat(s, () => {
+    rig.toSeat(focal, () => {
       // Dock holographic ticket gracefully at bottom-left so the playing movie screen stays 100% clear!
-      ticket.show(seatTicket(s), { docked: true });
+      ticket.show(seatTicket(state.seats), { docked: true });
+      const n = state.seats.length;
       const list = [
-        { label: 'Another seat', kind: 'ghost', onClick: () => { ticket.hide(); state.block ? goBlock(state.block) : goOverview(); } },
+        { label: 'Modify seats', kind: 'ghost', onClick: () => { ticket.hide(); state.block ? goBlock(state.block) : goOverview(); } },
         { label: 'Explore Royal Skybox', kind: 'ghost', onClick: () => { ticket.hide(); goVip(); } },
-        { label: 'Confirm Ticket', kind: 'gold', onClick: confirm },
+        { label: n > 1 ? `Confirm ${n} Tickets` : 'Confirm Ticket', kind: 'gold', onClick: confirm },
       ];
       list.delay = 850;
       hud.actions(list);
@@ -641,41 +776,57 @@ async function boot() {
   function goVip() {
     const U = audience.uniforms;
     state.step = 'vip';
+    state.chairs = [];
     state.chair = null;
-    U.uActiveBlock.value = -1; U.uSelSeat.value = -1; U.uHoverSeat.value = -1;
+    U.uActiveBlock.value = -1; U.uHoverSeat.value = -1;
     U.uHoverStand.value = -1; U.uCatStand.value = -1;
     vip.chairs.forEach((c) => vip.setChair(c, { hover: false, sel: false }));
     setTip(null);
     hud.actions(null); hud.step('', ''); hud.hint(''); hud.legend(false);
-    hud.back(true, () => state.seat ? goSeat(state.seat) : goOverview());
+    hud.back(true, () => state.seats.length ? goSeat(state.seats) : goOverview());
     mood.set('vip', 1.4);
     rig.toVip(vip, () => {
-      hud.step('ROYAL SKYBOX VIP LOUNGE', 'Pick your recliner');
-      hud.pill(true, 'Your VIP recliner', 'Pick an orange recliner');
-      hud.hint(mouse.touch ? 'Tap an orange recliner' : 'Orange leather recliners are free · click one');
+      hud.step('ROYAL SKYBOX VIP LOUNGE', `Pick up to ${Math.min(MAX_TICKETS, vip.chairs.filter((x) => !x.booked).length)} recliners`);
+      refreshStepSelectionUi();
+      hud.hint(mouse.touch ? 'Tap orange recliners' : 'Orange leather recliners are free · click one or more to select');
     });
   }
 
   function pickChair(c) {
     if (c.booked) { hud.tip.shake(); return; }
-    state.chair = c;
-    vip.chairs.forEach((o) => vip.setChair(o, { sel: o === c }));
-    hud.pill(true, 'Your VIP recliner', `Row ${c.row} · Seat ${c.num}`, true);
-    setTimeout(() => { if (state.chair === c && state.step === 'vip') goVipSeat(c); }, 550);
+    const idx = state.chairs.findIndex((x) => x.idx === c.idx);
+    if (idx >= 0) {
+      state.chairs.splice(idx, 1);
+    } else if (state.chairs.length < MAX_TICKETS) {
+      state.chairs.push(c);
+    } else {
+      hud.tip.shake();
+      return;
+    }
+    state.chair = state.chairs[0] || null;
+    const selSet = new Set(state.chairs.map((x) => x.idx));
+    vip.chairs.forEach((o) => vip.setChair(o, { sel: selSet.has(o.idx) }));
+    refreshStepSelectionUi();
   }
 
-  function goVipSeat(c) {
+  function goVipSeat(chairsInput) {
+    const chairs = Array.isArray(chairsInput) ? chairsInput : (chairsInput ? [chairsInput] : state.chairs);
+    if (!chairs.length) return;
+    state.chairs = chairs;
+    state.chair = chairs[0];
+    const focal = chairs[Math.floor(chairs.length / 2)];
     state.step = 'vipSeat';
     state.bookingSource = 'vip';
     setTip(null);
     hud.step('', ''); hud.hint(''); hud.pill(false);
     hud.back(true, () => { ticket.hide(); hud.actions(null); goVip(); });
     mood.set('vip', 1.4);
-    rig.toVipSeat(c, () => {
-      ticket.show(vipTicket(c), { docked: true });
+    rig.toVipSeat(focal, () => {
+      ticket.show(vipTicket(state.chairs), { docked: true });
+      const n = state.chairs.length;
       const list = [
-        { label: 'Another recliner', kind: 'ghost', onClick: () => { ticket.hide(); goVip(); } },
-        { label: 'Confirm Ticket', kind: 'gold', onClick: confirm },
+        { label: 'Modify recliners', kind: 'ghost', onClick: () => { ticket.hide(); goVip(); } },
+        { label: n > 1 ? `Confirm ${n} Tickets` : 'Confirm Ticket', kind: 'gold', onClick: confirm },
       ];
       list.delay = 850;
       hud.actions(list);
@@ -686,19 +837,24 @@ async function boot() {
   async function confirm() {
     state.step = 'confirm';
     hud.back(false); hud.hint('');
-    const data = state.bookingSource === 'vip' && state.chair ? vipTicket(state.chair) : seatTicket(state.seat);
+    const data = state.bookingSource === 'vip' && state.chairs.length ? vipTicket(state.chairs) : seatTicket(state.seats);
     await ticket.hide({ glitch: true });
     mood.set('booked', 1.0);
     rig.toBookedPanorama(() => {
       state.step = 'booked';
       ticket.booked(data);
-      const list = [{ label: 'Book another seat', kind: 'gold', onClick: restart }];
+      const list = [{ label: 'Book more seats', kind: 'gold', onClick: restart }];
       list.delay = 1100;
       hud.actions(list);
     });
   }
 
   function restart() {
+    state.seats = [];
+    state.chairs = [];
+    state.seat = null;
+    state.chair = null;
+    syncSeatSelectionUi();
     ticket.hide({ glitch: true });
     goOverview();
   }
@@ -708,7 +864,7 @@ async function boot() {
     if (s === 'zone') goOverview();
     else if (s === 'block') goZone(state.zone);
     else if (s === 'seat') { ticket.hide(); hud.actions(null); state.block ? goBlock(state.block) : goOverview(); }
-    else if (s === 'vip') state.seat ? goSeat(state.seat) : goOverview();
+    else if (s === 'vip') state.seats.length ? goSeat(state.seats) : goOverview();
     else if (s === 'vipSeat') { ticket.hide(); hud.actions(null); goVip(); }
   }
 
@@ -960,14 +1116,31 @@ async function boot() {
       if (!s || !s.free) return false;
       state.zone = layout.ZONES[s.zone];
       state.block = layout.BLOCKS[s.block];
-      state.seat = s;
+      state.seats = [s];
       audience.uniforms.uActiveBlock.value = s.block;
-      audience.uniforms.uSelSeat.value = s.i;
-      blueprint.highlightSelected(s);
-      goSeat(s);
+      syncSeatSelectionUi();
+      goSeat(state.seats);
       return true;
     },
+    selectSeats(pairs = []) {
+      const picked = [];
+      for (const [row, num] of pairs.slice(0, MAX_TICKETS)) {
+        const s = layout.SEATS.find((x) => String(x.row) === String(row) && String(x.num) === String(num));
+        if (s && s.free) picked.push(s);
+      }
+      if (!picked.length) return false;
+      state.seats = sortSeats(picked);
+      state.zone = layout.ZONES[state.seats[0].zone];
+      state.block = layout.BLOCKS[state.seats[0].block];
+      audience.uniforms.uActiveBlock.value = state.block.idx;
+      syncSeatSelectionUi();
+      goSeat(state.seats);
+      return true;
+    },
+    setTicketLimit: setTargetQty,
+    maxTicketsPerBooking: MAX_TICKETS,
     getSelectedSeat: () => state.seat,
+    getSelectedSeats: () => [...state.seats],
     getLayoutSummary: () => ({
       venue: curSpec.name,
       screenProfile: layout.HALL.profile.id,
