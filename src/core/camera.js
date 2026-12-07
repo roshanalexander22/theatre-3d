@@ -67,6 +67,66 @@ export class CameraRig {
     if (!this.seg && this.mode === 'overview') this.base = this.overviewPose();
   }
 
+  _fitBoundsPose(pts, target, dirFromTarget, baseFov, margins = {}) {
+    const H = this.hall;
+    const dir = dirFromTarget.clone().normalize();
+    const fwd = dir.clone().negate();
+    const right = new THREE.Vector3().crossVectors(fwd, UP).normalize();
+    const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+
+    const sideLim = margins.side ?? 0.90;
+    const topLim = margins.top ?? 0.72;
+    const botLim = margins.bot ?? 0.72;
+    const maxFov = this.narrow ? 70 : 68;
+
+    const reqDist = (fovDeg) => {
+      const tanV = Math.tan(D2R(fovDeg / 2));
+      const tanH = tanV * this.aspect;
+      let d = 4.0;
+      const dp = new THREE.Vector3();
+      for (const p of pts) {
+        dp.subVectors(p, target);
+        const xc = Math.abs(dp.dot(right));
+        const yc = dp.dot(up);
+        const zAlong = dp.dot(dir);
+        d = Math.max(d, zAlong + 2.6);
+        d = Math.max(d, zAlong + xc / (tanH * sideLim));
+        if (yc >= 0) d = Math.max(d, zAlong + yc / (tanV * topLim));
+        else d = Math.max(d, zAlong + (-yc) / (tanV * botLim));
+      }
+      return d;
+    };
+
+    let maxWallD = Infinity;
+    if (!this.narrow) {
+      if (dir.y > 0.05) maxWallD = Math.min(maxWallD, (H.ceilingY - 0.55 - target.y) / dir.y);
+      if (dir.z > 0.05) maxWallD = Math.min(maxWallD, (H.screenZ - 0.35 - target.z) / dir.z);
+      if (dir.z < -0.05) maxWallD = Math.min(maxWallD, (H.rearWallZ + 0.5 - target.z) / dir.z);
+    }
+    maxWallD = Math.max(4.0, maxWallD);
+
+    let fov = baseFov;
+    let dist = reqDist(fov);
+    if (dist > maxWallD) {
+      dist = maxWallD;
+      const dp = new THREE.Vector3();
+      let needTanV = Math.tan(D2R(fov / 2));
+      for (const p of pts) {
+        dp.subVectors(p, target);
+        const depth = Math.max(2.0, dist - dp.dot(dir));
+        const xc = Math.abs(dp.dot(right));
+        const yc = dp.dot(up);
+        needTanV = Math.max(needTanV, xc / (depth * this.aspect * sideLim));
+        needTanV = Math.max(needTanV, yc >= 0 ? yc / (depth * topLim) : (-yc) / (depth * botLim));
+      }
+      fov = clamp(THREE.MathUtils.radToDeg(2 * Math.atan(needTanV)), baseFov, maxFov);
+    }
+
+    const pos = target.clone().addScaledVector(dir, dist);
+    pos.x = clamp(pos.x, -H.halfW + 0.8, H.halfW - 0.8);
+    return lookPose(pos, target, fov);
+  }
+
   get busy() { return !!this.seg; }
   get narrow() { return this.aspect < 0.9; }
 
@@ -112,44 +172,59 @@ export class CameraRig {
     };
   }
 
-  // Monotonic stage-front upward/overview rake view framing the ENTIRE selected zone
+  // Monotonic stage-front view framing the ENTIRE selected zone (every wing + front row in full view)
   // Guaranteed farther from every block than blockPose so zone -> block ALWAYS zooms IN.
   zonePose(zone) {
-    const H = this.hall;
     const b = zone.bounds;
     const cx = (b.minX + b.maxX) / 2;
     const zMid = (b.minZ + b.maxZ) / 2;
-    const yMid = (b.minY + b.maxY) / 2 + 0.6;
+    const yMid = (b.minY + b.maxY) / 2 + 0.55;
     const target = new THREE.Vector3(cx, yMid, zMid);
-    const w = Math.max(8, b.maxX - b.minX + 4.0);
-    const d = Math.max(6, b.maxZ - b.minZ + 4.0);
-    const fov = this.narrow ? 56 : 42;
-    const tanH = Math.tan(D2R(fov / 2)) * this.aspect;
-    const tanV = Math.tan(D2R(fov / 2));
-    const dist = Math.max((w / 2) / tanH, (d / 2) / tanV) * 1.12 + 4.5;
-    const camZ = Math.min(H.screenZ - 0.5, zMid + dist * 0.85);
-    const camY = Math.min(H.ceilingY - 1.0, Math.max(b.maxY + 2.2, yMid + dist * 0.48));
-    return lookPose(new THREE.Vector3(0, camY, camZ), target, fov);
+    const pts = zone.hullPts?.length ? zone.hullPts : zone.poly3D;
+    const dir = this.narrow ? new THREE.Vector3(0, 1.5, 0.65) : new THREE.Vector3(0, 0.95, 1.0);
+    return this._fitBoundsPose(pts, target, dir, this.narrow ? 56 : 46, {
+      side: 0.93,
+      top: 0.78,
+      bot: 0.76,
+    });
   }
 
-  // Monotonic angled look-down centered tightly on the selected block
+  // Monotonic angled look-down centered tightly on the selected block with clean header/pill margins
   blockPose(block) {
-    const H = this.hall;
     const b = block.bounds;
     const cx = (b.minX + b.maxX) / 2;
     const cz = (b.minZ + b.maxZ) / 2;
     const cy = (b.minY + b.maxY) / 2 + 0.55;
     const target = new THREE.Vector3(cx, cy, cz);
-    const w = Math.max(4.0, b.maxX - b.minX + 1.8);
-    const d = Math.max(3.6, b.maxZ - b.minZ + 1.8);
-    const fov = this.narrow ? 54 : 40;
-    const tanH = Math.tan(D2R(fov / 2)) * this.aspect;
-    const tanV = Math.tan(D2R(fov / 2));
-    const dist = Math.max((w / 2) / tanH, (d / 2) / tanV) * 0.96 + 1.4;
-    const posZ = Math.min(H.screenZ - 1.25, cz + dist * 0.72);
-    const posY = Math.min(H.ceilingY - 1.4, cy + dist * 0.62);
-    const pos = new THREE.Vector3(cx * 0.86, posY, posZ);
-    return lookPose(pos, target, fov);
+    const pts = block.hullPts?.length ? block.hullPts : block.poly3D;
+    const dir = this.narrow ? new THREE.Vector3(-cx * 0.02, 1.25, 0.65) : new THREE.Vector3(-cx * 0.02, 0.76, 1.0);
+    const pose = this._fitBoundsPose(pts, target, dir, this.narrow ? 54 : 42, {
+      side: 0.90,
+      top: 0.75,
+      bot: 0.75,
+    });
+    // Guarantee monotonic zoom-in from parent zone view even on wide/shallow halls
+    if (block.zoneBounds) {
+      const zb = block.zoneBounds;
+      const zcx = (zb.minX + zb.maxX) / 2;
+      const zcz = (zb.minZ + zb.maxZ) / 2;
+      const zcy = (zb.minY + zb.maxY) / 2 + 0.55;
+      const zDir = this.narrow ? new THREE.Vector3(0, 1.5, 0.65) : new THREE.Vector3(0, 0.95, 1.0);
+      const zp = this._fitBoundsPose(
+        block.zoneHullPts || pts,
+        new THREE.Vector3(zcx, zcy, zcz),
+        zDir,
+        this.narrow ? 56 : 46,
+        { side: 0.93, top: 0.78, bot: 0.76 },
+      );
+      const maxD = zp.pos.distanceTo(target) * 0.92;
+      if (pose.pos.distanceTo(target) > maxD) {
+        const clampedPos = target.clone().addScaledVector(dir.clone().normalize(), maxD);
+        clampedPos.x = clamp(clampedPos.x, -this.hall.halfW + 0.8, this.hall.halfW - 0.8);
+        return lookPose(clampedPos, target, Math.min(62, pose.fov + 4));
+      }
+    }
+    return pose;
   }
 
   seatClose(seat) {
@@ -246,6 +321,7 @@ export class CameraRig {
 
   toOverview(onDone) {
     this.clear();
+    this._targetObj = null;
     const to = this.overviewPose();
     this.mode = 'transition';
     this.fly(to, {
@@ -261,6 +337,7 @@ export class CameraRig {
   // Strictly monotonic flight from overview (or anywhere) to stage-front zone rake view
   toZone(zone, onDone) {
     this.clear();
+    this._targetObj = zone;
     const to = this.zonePose(zone);
     this.mode = 'transition';
     this.fly(to, {
@@ -277,6 +354,7 @@ export class CameraRig {
   // Strictly monotonic flight to block view (fixes zoom-in-then-zoom-out Bezier tangent overshoot!)
   toBlock(b, onDone) {
     this.clear();
+    this._targetObj = b;
     const to = this.blockPose(b);
     this.mode = 'transition';
     this.fly(to, {
@@ -451,6 +529,9 @@ export class CameraRig {
 
   resize(aspect) {
     this.aspect = aspect;
-    if (!this.seg && this.mode === 'overview') this.base = this.overviewPose();
+    if (this.seg) return;
+    if (this.mode === 'overview') this.base = this.overviewPose();
+    else if (this.mode === 'zone' && this._targetObj) this.base = this.zonePose(this._targetObj);
+    else if (this.mode === 'block' && this._targetObj) this.base = this.blockPose(this._targetObj);
   }
 }

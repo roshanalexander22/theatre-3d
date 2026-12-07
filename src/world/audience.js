@@ -305,14 +305,14 @@ function viewerAttributes(list, R) {
   return { top, low, skin, hat, anim, meta };
 }
 
-function instanceMatrices(list) {
+function instanceMatrices(list, uniformWidth = false) {
   const arr = new Float32Array(list.length * 16);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   list.forEach((s, i) => {
     q.setFromAxisAngle(up, s.yaw);
     p.set(s.x, s.y, s.z);
-    // Slightly wider, taller plush feel for ROYAL / RECLINER rows
-    const sx = s.recliner ? 1.12 : 1.0;
+    // Slightly wider, taller plush feel for ROYAL / RECLINER rows (proxies stay unscaled in X so adjacent seats never overlap)
+    const sx = !uniformWidth && s.recliner ? 1.12 : 1.0;
     const sy = s.recliner ? 1.08 : 1.0;
     m.compose(p, q, sc.set(sx, sy, 1.0));
     m.toArray(arr, i * 16);
@@ -321,7 +321,7 @@ function instanceMatrices(list) {
 }
 
 export function buildAudience(layout) {
-  const { SEATS, TIERS } = layout;
+  const { SEATS, TIERS, HALL } = layout;
   const R = rng(777);
   const tierColors = [0, 1, 2, 3].map((i) => new THREE.Color(TIERS[i]?.color || '#22c38e'));
   const uniforms = COMMON_UNIFORMS(tierColors);
@@ -350,9 +350,24 @@ export function buildAudience(layout) {
   seatsMesh.receiveShadow = true;
   seatsMesh.name = 'cinemaSeats';
 
+  // Invisible per-seat volumetric hit proxy aligned to each chair/viewer envelope for gap-free oblique picking
+  const pW = Math.max(0.56, (HALL.colPitch || 0.66) * 0.96);
+  const pD = Math.max(0.75, (HALL.rowPitch || 1.18) * 0.90);
+  const pH = 1.24;
+  const proxyGeo = new THREE.BoxGeometry(pW, pH, pD);
+  proxyGeo.translate(0, pH / 2, -0.02);
+  const proxyMat = new THREE.MeshBasicMaterial();
+  const seatProxyMesh = new THREE.InstancedMesh(proxyGeo, proxyMat, SEATS.length);
+  seatProxyMesh.instanceMatrix.array.set(instanceMatrices(SEATS, true));
+  seatProxyMesh.instanceMatrix.needsUpdate = true;
+  seatProxyMesh.computeBoundingBox();
+  seatProxyMesh.computeBoundingSphere();
+  seatProxyMesh.visible = false;
+  seatProxyMesh.name = 'seatHitProxies';
+
   const group = new THREE.Group();
   group.name = 'audienceGroup';
-  group.add(seatsMesh);
+  group.add(seatsMesh, seatProxyMesh);
 
   // Spawn an animated 3D person in EVERY booked (Sold) seat!
   const viewers = SEATS.filter((s) => !s.free);
@@ -381,5 +396,5 @@ export function buildAudience(layout) {
     group.add(viewersMesh);
   }
 
-  return { group, uniforms, seatsMesh, viewersMesh, viewers };
+  return { group, uniforms, seatsMesh, viewersMesh, seatProxyMesh, viewers };
 }

@@ -289,15 +289,27 @@ async function boot() {
 
   // ---------------------------------------------------------------- helpers & picking
   const v3 = new THREE.Vector3();
+  const viewRect = { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
   const toScreen = (p, out = {}) => {
     v3.copy(p).project(camera);
-    out.x = (v3.x * 0.5 + 0.5) * window.innerWidth;
-    out.y = (-v3.y * 0.5 + 0.5) * window.innerHeight;
+    out.x = viewRect.left + (v3.x * 0.5 + 0.5) * viewRect.width;
+    out.y = viewRect.top + (-v3.y * 0.5 + 0.5) * viewRect.height;
     out.z = v3.z;
     out.ok = v3.z < 1 && v3.z > -1;
     return out;
   };
   const mouse = { x: 0, y: 0, nx: 0, ny: 0, inside: false, dirty: false, touch: false };
+  function setMouseFromEvent(e) {
+    const r = canvas.getBoundingClientRect();
+    viewRect.left = r.left; viewRect.top = r.top;
+    viewRect.width = r.width || window.innerWidth;
+    viewRect.height = r.height || window.innerHeight;
+    mouse.touch = e.pointerType === 'touch';
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+    mouse.nx = ((e.clientX - viewRect.left) / viewRect.width) * 2 - 1;
+    mouse.ny = -((e.clientY - viewRect.top) / viewRect.height) * 2 + 1;
+  }
   const raycaster = new THREE.Raycaster();
   function rayFromMouse() {
     raycaster.setFromCamera(new THREE.Vector2(mouse.nx, mouse.ny), camera);
@@ -312,7 +324,7 @@ async function boot() {
   const scr = {};
   function seatOfRayHit(h) {
     if (!h) return null;
-    if (h.object === audience.seatsMesh) return layout.SEATS[h.instanceId] || null;
+    if (h.object === audience.seatsMesh || h.object === audience.seatProxyMesh) return layout.SEATS[h.instanceId] || null;
     if (h.object === audience.viewersMesh) return audience.viewers[h.instanceId] || null;
     return null;
   }
@@ -324,20 +336,28 @@ async function boot() {
     return raycaster.intersectObjects(targets, false);
   }
 
+  function raycastProxyHits() {
+    if (!audience.seatProxyMesh) return [];
+    rayFromMouse();
+    return raycaster.intersectObjects([audience.seatProxyMesh], false);
+  }
+
   const boxTmp = new THREE.Box3();
   const hitPtTmp = new THREE.Vector3();
-  function rayBoxPick(items, padX = 0.65, padZ = 0.7) {
+  function rayStripPick(items, padX = 0.1, padZ = 0.1) {
     const ray = rayFromMouse();
     let best = null, bd = Infinity;
     for (const item of items) {
-      const b = item.bounds;
-      if (!b) continue;
-      boxTmp.min.set(b.minX - padX, b.minY - 0.15, b.minZ - padZ);
-      boxTmp.max.set(b.maxX + padX, b.maxY + 1.35, b.maxZ + padZ);
-      const hit = ray.intersectBox(boxTmp, hitPtTmp);
-      if (hit) {
-        const d = hit.distanceTo(camera.position);
-        if (d < bd) { bd = d; best = item; }
+      const strips = item.rowStrips || (item.bounds ? [item.bounds] : null);
+      if (!strips) continue;
+      for (const b of strips) {
+        boxTmp.min.set(b.minX - padX, b.minY - 0.04, b.minZ - padZ);
+        boxTmp.max.set(b.maxX + padX, b.maxY + 0.08, b.maxZ + padZ);
+        const hit = ray.intersectBox(boxTmp, hitPtTmp);
+        if (hit) {
+          const d = hit.distanceTo(camera.position);
+          if (d < bd) { bd = d; best = item; }
+        }
       }
     }
     return best;
@@ -382,9 +402,12 @@ async function boot() {
     const hits = raycastAudienceHits();
     const sHit = seatOfRayHit(hits[0]);
     if (sHit) return layout.ZONES[sHit.zone];
-    const boxHit = rayBoxPick(layout.ZONES, 0.85, 0.85);
-    if (boxHit) return boxHit;
-    const s = pickNearestSeatInList(layout.SEATS, 48);
+    const pHits = raycastProxyHits();
+    const pHit = seatOfRayHit(pHits[0]);
+    if (pHit) return layout.ZONES[pHit.zone];
+    const stripHit = rayStripPick(layout.ZONES, 0.25, 0.22);
+    if (stripHit) return stripHit;
+    const s = pickNearestSeatInList(layout.SEATS, 36);
     if (s) return layout.ZONES[s.zone];
     return pickPolyMatch(layout.ZONES);
   }
@@ -397,10 +420,15 @@ async function boot() {
       const s = seatOfRayHit(h);
       if (s && s.zone === z.idx) return layout.BLOCKS[s.block];
     }
-    const boxHit = rayBoxPick(z.blocks, 0.6, 0.65);
-    if (boxHit) return boxHit;
+    const pHits = raycastProxyHits();
+    for (const h of pHits) {
+      const s = seatOfRayHit(h);
+      if (s && s.zone === z.idx) return layout.BLOCKS[s.block];
+    }
+    const stripHit = rayStripPick(z.blocks, 0.10, 0.14);
+    if (stripHit) return stripHit;
     const list = z.blocks.flatMap((b) => layout.SEATS.slice(b.start, b.start + b.count));
-    const s = pickNearestSeatInList(list, 38);
+    const s = pickNearestSeatInList(list, 28);
     if (s) return layout.BLOCKS[s.block];
     return pickPolyMatch(z.blocks);
   }
@@ -408,16 +436,27 @@ async function boot() {
   function pickSeatAt() {
     const b = state.block;
     if (!b) return null;
-    // 1. Exact 3D raycast against every chair & seated viewer from ANY camera angle!
+    // 1. Exact 3D raycast against every visible chair & seated viewer from ANY angle
     const hits = raycastAudienceHits();
     const sHit = seatOfRayHit(hits[0]);
     if (sHit) return sHit;
 
-    // 2. Tight screen-space fallback for small air gaps between cushion & armrest
+    // 2. Per-seat volumetric 3D proxy catches narrow gaps inside armrests/cushions cleanly
+    const pHits = raycastProxyHits();
+    if (pHits.length) {
+      for (const h of pHits) {
+        const ps = seatOfRayHit(h);
+        if (ps && ps.block === b.idx && h.distance - pHits[0].distance < 0.25) return ps;
+      }
+      const p0 = seatOfRayHit(pHits[0]);
+      if (p0) return p0;
+    }
+
+    // 3. Tight screen-space fallback for perimeter pixel edges
     const activeList = layout.SEATS.slice(b.start, b.start + b.count);
-    const sActive = pickNearestSeatInList(activeList, 20, b.idx);
+    const sActive = pickNearestSeatInList(activeList, 18, b.idx);
     if (sActive) return sActive;
-    return pickNearestSeatInList(layout.SEATS, 16, b.idx);
+    return pickNearestSeatInList(layout.SEATS, 14, b.idx);
   }
 
   function pickChairAt() {
@@ -430,7 +469,16 @@ async function boot() {
         obj = obj.parent;
       }
     }
-    return null;
+    let best = null, bd = Infinity;
+    for (const c of vip.chairs) {
+      boxTmp.setFromObject(c.group).expandByScalar(0.1);
+      const hit = raycaster.ray.intersectBox(boxTmp, hitPtTmp);
+      if (hit) {
+        const d = hit.distanceTo(camera.position);
+        if (d < bd) { bd = d; best = c; }
+      }
+    }
+    return best;
   }
 
   // ---------------------------------------------------------------- navigation
@@ -731,10 +779,7 @@ async function boot() {
   // ---------------------------------------------------------------- input
   let down = null;
   canvas.addEventListener('pointermove', (e) => {
-    mouse.touch = e.pointerType === 'touch';
-    mouse.x = e.clientX; mouse.y = e.clientY;
-    mouse.nx = (e.clientX / window.innerWidth) * 2 - 1;
-    mouse.ny = -(e.clientY / window.innerHeight) * 2 + 1;
+    setMouseFromEvent(e);
     mouse.inside = true; mouse.dirty = true;
     if (!mouse.touch) rig.setPointer(mouse.nx, mouse.ny);
     if (down && (state.step === 'seat' || state.step === 'vipSeat' || state.step === 'booked')) {
@@ -745,7 +790,7 @@ async function boot() {
   canvas.addEventListener('pointerleave', () => { mouse.inside = false; mouse.dirty = true; rig.setPointer(0, 0); });
   canvas.addEventListener('pointerdown', (e) => {
     hud.closePopovers();
-    mouse.touch = e.pointerType === 'touch';
+    setMouseFromEvent(e);
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
     canvas.setPointerCapture(e.pointerId);
     if (state.step === 'seat' || state.step === 'vipSeat') rig.dragStart(e.clientX, e.clientY);
@@ -758,9 +803,7 @@ async function boot() {
     const quick = performance.now() - down.t < 500;
     down = null;
     if (moved > 7 || !quick || rig.busy) return;
-    mouse.x = e.clientX; mouse.y = e.clientY;
-    mouse.nx = (e.clientX / window.innerWidth) * 2 - 1;
-    mouse.ny = -(e.clientY / window.innerHeight) * 2 + 1;
+    setMouseFromEvent(e);
     mouse.inside = true;
     onClick();
   });
@@ -788,6 +831,9 @@ async function boot() {
     const w = window.innerWidth, h = window.innerHeight;
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
+    const r = canvas.getBoundingClientRect();
+    viewRect.left = r.left; viewRect.top = r.top;
+    viewRect.width = r.width || w; viewRect.height = r.height || h;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     post.setSize(w, h);

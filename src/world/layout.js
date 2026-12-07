@@ -267,6 +267,7 @@ export function buildTheatreLayout(spec = THEATRES.vanitha, showtimeMode = 'exac
       const start = SEATS.length;
       let left = 0;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      const rowMap = new Map();
       for (const s of list) {
         s.i = SEATS.length;
         s.block = bIdx;
@@ -275,11 +276,54 @@ export function buildTheatreLayout(spec = THEATRES.vanitha, showtimeMode = 'exac
         minX = Math.min(minX, s.x); maxX = Math.max(maxX, s.x);
         minY = Math.min(minY, s.y); maxY = Math.max(maxY, s.y);
         minZ = Math.min(minZ, s.z); maxZ = Math.max(maxZ, s.z);
+        if (!rowMap.has(s.row)) rowMap.set(s.row, []);
+        rowMap.get(s.row).push(s);
       }
-      const rowSet = [...new Set(list.map((s) => s.row))];
-      // 3D quad corners on stepped rake for rock-solid projected polygon picking
-      const padX = colPitch * 0.55;
-      const padZ = rowPitch * 0.55;
+      // Build tight stepped per-row strips (zero overlap across aisles or mid-air above front rows!)
+      const stripPadX = colPitch * 0.495;
+      const stripPadZ = rowPitch * 0.495;
+      const rowStrips = [];
+      const hullPts = [];
+      for (const rSeats of rowMap.values()) {
+        const sorted = [...rSeats].sort((a, b) => a.col - b.col);
+        let run = [];
+        const flushRun = () => {
+          if (!run.length) return;
+          let rx0 = Infinity, rx1 = -Infinity, ry0 = Infinity, ry1 = -Infinity, rz0 = Infinity, rz1 = -Infinity;
+          for (const rs of run) {
+            rx0 = Math.min(rx0, rs.x); rx1 = Math.max(rx1, rs.x);
+            ry0 = Math.min(ry0, rs.y); ry1 = Math.max(ry1, rs.y);
+            rz0 = Math.min(rz0, rs.z); rz1 = Math.max(rz1, rs.z);
+          }
+          const strip = {
+            minX: rx0 - stripPadX,
+            maxX: rx1 + stripPadX,
+            minY: ry0 - 0.06,
+            maxY: ry1 + 1.28,
+            minZ: rz0 - stripPadZ,
+            maxZ: rz1 + stripPadZ,
+          };
+          rowStrips.push(strip);
+          hullPts.push(
+            new THREE.Vector3(strip.minX, strip.maxY, strip.minZ),
+            new THREE.Vector3(strip.maxX, strip.maxY, strip.minZ),
+            new THREE.Vector3(strip.minX, strip.minY, strip.maxZ),
+            new THREE.Vector3(strip.maxX, strip.minY, strip.maxZ),
+            new THREE.Vector3(strip.minX, strip.maxY, strip.maxZ),
+            new THREE.Vector3(strip.maxX, strip.maxY, strip.maxZ),
+          );
+          run = [];
+        };
+        for (const rs of sorted) {
+          if (run.length && rs.col - run[run.length - 1].col > 1) flushRun();
+          run.push(rs);
+        }
+        flushRun();
+      }
+      const rowSet = [...rowMap.keys()];
+      // 3D quad corners on stepped rake for fallback projected polygon picking
+      const padX = colPitch * 0.49;
+      const padZ = rowPitch * 0.49;
       const poly3D = [
         new THREE.Vector3(minX - padX, maxY + 0.5, minZ - padZ),
         new THREE.Vector3(maxX + padX, maxY + 0.5, minZ - padZ),
@@ -305,6 +349,8 @@ export function buildTheatreLayout(spec = THEATRES.vanitha, showtimeMode = 'exac
         left,
         rows: rowSet,
         bounds: { minX, maxX, minY, maxY, minZ, maxZ },
+        rowStrips,
+        hullPts,
         poly3D,
         center: new THREE.Vector3((minX + maxX) / 2, (minY + maxY) / 2 + 0.5, (minZ + maxZ) / 2),
         normal: new THREE.Vector3(0, 0, -1),
@@ -325,9 +371,11 @@ export function buildTheatreLayout(spec = THEATRES.vanitha, showtimeMode = 'exac
       const maxZ = Math.max(...allZSeats.map((s) => s.z));
       const minY = Math.min(...allZSeats.map((s) => s.y));
       const maxY = Math.max(...allZSeats.map((s) => s.y));
-      const padX = colPitch * 0.7;
-      const padZ = rowPitch * 0.6;
+      const padX = colPitch * 0.55;
+      const padZ = rowPitch * 0.52;
       zone.bounds = { minX, maxX, minY, maxY, minZ, maxZ };
+      zone.rowStrips = zone.blocks.flatMap((b) => b.rowStrips);
+      zone.hullPts = zone.blocks.flatMap((b) => b.hullPts);
       zone.poly3D = [
         new THREE.Vector3(minX - padX, maxY + 0.5, minZ - padZ),
         new THREE.Vector3(maxX + padX, maxY + 0.5, minZ - padZ),
@@ -336,6 +384,10 @@ export function buildTheatreLayout(spec = THEATRES.vanitha, showtimeMode = 'exac
       ];
       zone.center = new THREE.Vector3((minX + maxX) / 2, (minY + maxY) / 2 + 0.5, (minZ + maxZ) / 2);
       zone.normal = new THREE.Vector3(0, 0, -1);
+      for (const blk of zone.blocks) {
+        blk.zoneBounds = zone.bounds;
+        blk.zoneHullPts = zone.hullPts;
+      }
     }
     ZONES.push(zone);
   });
