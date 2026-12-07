@@ -8,7 +8,7 @@ An interactive WebGL / Three.js 3D cinema seat-booking experience built for tick
 - **Screen-Type Architecture Profiles**: Automatically adapts screen size, aspect ratio, curvature, curtains, rake steepness, and auditorium trims across `4K_LASER_ATMOS`, `IMAX`, `GOLD_CLASS`, `CLASSIC_BALCONY`, and `4DX`.
 - **Interior Door Entrance & Smooth Drill-Down**: Enters directly through the open auditorium doors with theatre marquee signage, rises smoothly to the top-down zone picker, and drills monotonically into section, block, and eye-level seat POV.
 - **Live Playing Movie & Dynamic Bounce Light**: Procedural multi-act CinemaScope movie playback with real-time screen bounce lighting and volumetric RGB laser projector beams.
-- **Animated Moviegoers & Royal Skybox VIP Lounge**: Instanced articulated viewers on booked seats with shader-driven breathing, head turns, and snacking; plus a backlit VIP skybox lounge with leather recliners.
+- **Animated Moviegoers & Multi-Seat Booking**: Instanced articulated viewers on every booked seat with shader-driven breathing, head turns, and snacking; supports selecting and previewing screen views from up to 10 tickets per booking.
 - **Holographic 3D Ticket Card**: Displays movie poster, movie title, showtime, venue, seat details, synced 2D minimap, barcode, and animated `BOOKED` stamp.
 
 ## Development

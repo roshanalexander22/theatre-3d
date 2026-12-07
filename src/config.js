@@ -15,11 +15,6 @@ export const CONFIG = {
     { id: 'ROYAL', name: 'Royal', color: '#f3c34b', price: 260 },
     { id: 'RECLINER', name: 'Recliner', color: '#e3322b', price: 450 },
   ],
-  vip: {
-    box: 'SKYBOX',
-    label: 'ROYAL VIP · SKYBOX',
-    price: 550,
-  },
 };
 
 export const money = (n) => `${CONFIG.currency}${Number(n).toLocaleString('en-IN')}`;

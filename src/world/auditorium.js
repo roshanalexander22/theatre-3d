@@ -297,43 +297,111 @@ export function buildAuditorium(layout) {
     group.add(exitFront);
   }
 
-  // Rear auditorium wall with Royal Skybox window cutout
-  const rearLowerH = HALL.vipY - 0.2;
-  const rearLower = new THREE.Mesh(new THREE.BoxGeometry(HALL.halfW * 2 + 0.6, rearLowerH, 0.5), M.wall);
-  rearLower.position.set(0, rearLowerH / 2, HALL.rearWallZ);
+  // Rear auditorium wall carved around recessed 4K RGB Laser Projection Booth Window
+  const boothFloorY = Math.max(1.8, Math.min(HALL.boothY - 0.55, wallH - 2.35));
+  const boothWinH = Math.min(2.0, Math.max(1.25, wallH - boothFloorY - 0.4));
+  const boothWinW = Math.min(Math.max(4.6, HALL.booth.x1 - HALL.booth.x0 + 1.0), HALL.halfW * 1.1);
+  const boothCenterX = (HALL.booth.x0 + HALL.booth.x1) / 2;
+
+  const rearLower = new THREE.Mesh(new THREE.BoxGeometry(HALL.halfW * 2 + 0.6, boothFloorY, 0.5), M.wall);
+  rearLower.position.set(0, boothFloorY / 2, HALL.rearWallZ);
   rearLower.receiveShadow = true;
   group.add(rearLower);
 
-  const skyW = 11.4;
-  const pillarW = Math.max(1.0, (HALL.halfW * 2 - skyW) / 2);
-  for (const sx of [-1, 1]) {
-    const pil = new THREE.Mesh(new THREE.BoxGeometry(pillarW, wallH - rearLowerH, 0.5), M.wall);
-    pil.position.set(sx * (skyW / 2 + pillarW / 2), rearLowerH + (wallH - rearLowerH) / 2, HALL.rearWallZ);
-    group.add(pil);
-  }
-  const rearHeaderH = Math.max(0.8, wallH - (HALL.vipY + 3.4));
-  const rearHeader = new THREE.Mesh(new THREE.BoxGeometry(skyW, rearHeaderH, 0.5), M.wall);
-  rearHeader.position.set(0, wallH - rearHeaderH / 2, HALL.rearWallZ);
+  const leftPilW = Math.max(0.8, (HALL.halfW + 0.3) + (boothCenterX - boothWinW / 2));
+  const leftPil = new THREE.Mesh(new THREE.BoxGeometry(leftPilW, wallH - boothFloorY, 0.5), M.wall);
+  leftPil.position.set(-HALL.halfW - 0.3 + leftPilW / 2, boothFloorY + (wallH - boothFloorY) / 2, HALL.rearWallZ);
+  const rightPilW = Math.max(0.8, (HALL.halfW + 0.3) - (boothCenterX + boothWinW / 2));
+  const rightPil = new THREE.Mesh(new THREE.BoxGeometry(rightPilW, wallH - boothFloorY, 0.5), M.wall);
+  rightPil.position.set(HALL.halfW + 0.3 - rightPilW / 2, boothFloorY + (wallH - boothFloorY) / 2, HALL.rearWallZ);
+  group.add(leftPil, rightPil);
+
+  const rearHeaderH = Math.max(0.35, wallH - (boothFloorY + boothWinH));
+  const rearHeader = new THREE.Mesh(new THREE.BoxGeometry(boothWinW, rearHeaderH, 0.5), M.wall);
+  rearHeader.position.set(boothCenterX, wallH - rearHeaderH / 2, HALL.rearWallZ);
   group.add(rearHeader);
 
-  // ---------------- 5. 4K RGB Laser Projection Booth & Volumetric Projector Beam
-  const boothCenter = new THREE.Vector3((HALL.booth.x0 + HALL.booth.x1) / 2, HALL.vipY - 0.72, HALL.rearWallZ + 0.28);
-  const boothW = Math.max(4.4, HALL.booth.x1 - HALL.booth.x0);
-  const boothBox = new THREE.Mesh(new THREE.BoxGeometry(boothW, 1.5, 0.35), M.darkMetal);
-  boothBox.position.copy(boothCenter);
-  group.add(boothBox);
+  for (const sx of [-1, 1]) {
+    const rPanW = Math.max(1.0, HALL.halfW - boothWinW / 2 - 1.0);
+    const rPanel = new THREE.Mesh(new THREE.BoxGeometry(rPanW, boothFloorY * 0.62, 0.14), M.wood);
+    rPanel.position.set(sx * (HALL.halfW - rPanW / 2 - 0.3), boothFloorY * 0.48, HALL.rearWallZ + 0.28);
+    group.add(rPanel);
+  }
 
-  const boothWin = new THREE.Mesh(new THREE.PlaneGeometry(boothW * 0.72, 0.7), M.glass);
-  boothWin.position.set(boothCenter.x, boothCenter.y + 0.08, boothCenter.z + 0.19);
+  // ---------------- 5. Recessed Cinema Projection Booth, 3D Laser Projector & Volumetric Beam
+  const boothDepth = 3.2;
+  const boothInnerH = Math.max(2.2, boothWinH + 0.6);
+  const boothMidZ = HALL.rearWallZ - boothDepth / 2 - 0.2;
+  const bFloor = new THREE.Mesh(new THREE.BoxGeometry(boothWinW + 1.2, 0.2, boothDepth), M.riser);
+  bFloor.position.set(boothCenterX, boothFloorY - 0.1, boothMidZ);
+  const bCeil = new THREE.Mesh(new THREE.BoxGeometry(boothWinW + 1.2, 0.2, boothDepth), M.wall);
+  bCeil.position.set(boothCenterX, boothFloorY + boothInnerH, boothMidZ);
+  const bBack = new THREE.Mesh(new THREE.BoxGeometry(boothWinW + 1.2, boothInnerH + 0.2, 0.2), M.wall);
+  bBack.position.set(boothCenterX, boothFloorY + boothInnerH / 2, HALL.rearWallZ - boothDepth - 0.2);
+  for (const sx of [-1, 1]) {
+    const bSide = new THREE.Mesh(new THREE.BoxGeometry(0.2, boothInnerH + 0.2, boothDepth), M.wall);
+    bSide.position.set(boothCenterX + sx * (boothWinW / 2 + 0.5), boothFloorY + boothInnerH / 2, boothMidZ);
+    group.add(bSide);
+  }
+  group.add(bFloor, bCeil, bBack);
+
+  // Dark metallic port frame + angled projection port glass (prevents glare)
+  const portFrameTop = new THREE.Mesh(new THREE.BoxGeometry(boothWinW + 0.24, 0.12, 0.58), M.darkMetal);
+  portFrameTop.position.set(boothCenterX, boothFloorY + boothWinH, HALL.rearWallZ);
+  const portFrameBot = new THREE.Mesh(new THREE.BoxGeometry(boothWinW + 0.24, 0.12, 0.58), M.darkMetal);
+  portFrameBot.position.set(boothCenterX, boothFloorY, HALL.rearWallZ);
+  group.add(portFrameTop, portFrameBot);
+
+  const boothWin = new THREE.Mesh(new THREE.PlaneGeometry(boothWinW, boothWinH - 0.08), M.glass);
+  boothWin.position.set(boothCenterX, boothFloorY + boothWinH / 2, HALL.rearWallZ + 0.16);
+  boothWin.rotation.x = 0.08; // authentic downward canted booth glass
   group.add(boothWin);
 
+  // Media server & Dolby Atmos processor rack inside booth
+  const rack = new THREE.Mesh(new THREE.BoxGeometry(0.68, Math.min(1.65, boothInnerH * 0.72), 0.75), M.darkMetal);
+  rack.position.set(boothCenterX - boothWinW * 0.34, boothFloorY + Math.min(1.65, boothInnerH * 0.72) / 2, HALL.rearWallZ - 1.25);
+  group.add(rack);
+  const rackLed = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.04), M.teal);
+  rackLed.position.set(rack.position.x, rack.position.y + 0.42, rack.position.z + 0.39);
+  const boothGlow = new THREE.PointLight(0x4c78ff, 4.5, 7, 1.8);
+  boothGlow.position.set(boothCenterX, boothFloorY + boothInnerH - 0.35, HALL.rearWallZ - 1.1);
+  group.add(rackLed, boothGlow);
+
+  // 3D Dual-Laser 4K Digital Cinema Projector assembly aimed straight toward screen center
+  const projGroup = new THREE.Group();
+  projGroup.name = 'cinemaProjector';
+  const pedH = Math.max(0.55, boothWinH * 0.42);
+  const pedBase = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 1.1), M.darkMetal);
+  pedBase.position.set(0, 0.04, 0);
+  const pedCol = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, pedH, 16), M.darkMetal);
+  pedCol.position.set(0, pedH / 2 + 0.04, 0);
+  projGroup.add(pedBase, pedCol);
+
+  const projPivot = new THREE.Group();
+  projPivot.position.set(0, pedH + 0.16, 0.05);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.56, 1.48), M.darkMetal);
+  const topCap = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.08, 1.32), M.speaker);
+  topCap.position.set(0, 0.31, -0.02);
+  const accentStrip = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.04, 0.9), M.teal);
+  accentStrip.position.set(0, 0.14, 0.05);
+  const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.24, 20).rotateX(Math.PI / 2), M.darkMetal);
+  turret.position.set(0, 0.02, 0.84);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.165, 0.32, 20).rotateX(Math.PI / 2), M.speaker);
+  barrel.position.set(0, 0.02, 1.04);
   const lensMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xaad8ff, emissiveIntensity: 8.5 });
-  const lensGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.16, 16).rotateX(Math.PI / 2);
-  for (const dx of [-0.55, 0.55]) {
-    const lm = new THREE.Mesh(lensGeo, lensMat);
-    lm.position.set(boothCenter.x + dx, boothCenter.y + 0.08, boothCenter.z + 0.22);
-    group.add(lm);
-  }
+  const lensGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.04, 20).rotateX(Math.PI / 2), lensMat);
+  lensGlass.position.set(0, 0.02, 1.21);
+  projPivot.add(body, topCap, accentStrip, turret, barrel, lensGlass);
+
+  const projPos = new THREE.Vector3(boothCenterX, boothFloorY, HALL.rearWallZ - 1.15);
+  projGroup.position.copy(projPos);
+  const lensOriginEst = new THREE.Vector3(boothCenterX, boothFloorY + pedH + 0.18, HALL.rearWallZ - 0.1);
+  const beamTarget = new THREE.Vector3(0, HALL.screenCenterY, HALL.screenZ - 0.3);
+  const aimPitch = Math.atan2(beamTarget.y - lensOriginEst.y, beamTarget.z - lensOriginEst.z);
+  projPivot.rotation.x = -aimPitch;
+  projGroup.add(projPivot);
+  group.add(projGroup);
+  projGroup.updateMatrixWorld(true);
 
   const beamTex = beamTexture();
   const beamMat = new THREE.ShaderMaterial({
@@ -359,10 +427,10 @@ export function buildAuditorium(layout) {
   });
 
   const beams = new THREE.Group();
-  const beamOrigin = new THREE.Vector3(boothCenter.x, boothCenter.y + 0.08, boothCenter.z + 0.28);
-  const beamTarget = new THREE.Vector3(0, HALL.screenCenterY, HALL.screenZ - 0.3);
+  const beamOrigin = new THREE.Vector3();
+  lensGlass.getWorldPosition(beamOrigin);
   const beamVec = beamTarget.clone().sub(beamOrigin);
-  const beamGeo = new THREE.CylinderGeometry(0.22, HALL.screenHeight * 0.56, beamVec.length(), 24, 1, true);
+  const beamGeo = new THREE.CylinderGeometry(0.18, HALL.screenHeight * 0.56, beamVec.length(), 24, 1, true);
   beamGeo.translate(0, -beamVec.length() / 2, 0);
   const beamMesh = new THREE.Mesh(beamGeo, beamMat);
   beamMesh.position.copy(beamOrigin);
@@ -377,8 +445,8 @@ export function buildAuditorium(layout) {
 
   const ceilMat = M.wall.clone(); ceilMat.transparent = true;
   const ribMat = M.darkMetal.clone(); ribMat.transparent = true;
-  const ceilSlab = new THREE.Mesh(new THREE.BoxGeometry(HALL.halfW * 2 + 0.8, 0.35, totalZLen + 6.5), ceilMat);
-  ceilSlab.position.set(0, HALL.ceilingY + 0.15, midZ - 3.0);
+  const ceilSlab = new THREE.Mesh(new THREE.BoxGeometry(HALL.halfW * 2 + 0.8, 0.35, totalZLen + 1.0), ceilMat);
+  ceilSlab.position.set(0, HALL.ceilingY + 0.15, midZ);
   roofG.add(ceilSlab);
 
   const lampMs = [], housingMs = [], atmosMs = [];

@@ -34,13 +34,12 @@ export function buildLights(scene) {
 }
 
 export const MOODS = {
-  door:     { sun: 0.45, rim: 0.25, hemi: 0.36, env: 0.45, exposure: 1.02, fog: 0.0032, led: 1.05, bloom: 0.85, beams: 0.14, screenBounce: 1.05, vip: 0.5, vig: 0.54 },
-  overview: { sun: 2.15, rim: 0.65, hemi: 0.88, env: 0.55, exposure: 1.04, fog: 0.0012, led: 1.1,  bloom: 0.65, beams: 0.0,  screenBounce: 0.45, vip: 0.4, vig: 0.5  },
-  zone:     { sun: 1.15, rim: 0.5,  hemi: 0.5,  env: 0.45, exposure: 0.98, fog: 0.0022, led: 1.1,  bloom: 0.72, beams: 0.08, screenBounce: 0.75, vip: 0.5, vig: 0.5  },
-  block:    { sun: 1.25, rim: 0.55, hemi: 0.55, env: 0.5,  exposure: 1.0,  fog: 0.0020, led: 1.05, bloom: 0.68, beams: 0.08, screenBounce: 0.72, vip: 0.4, vig: 0.48 },
-  seat:     { sun: 0.16, rim: 0.12, hemi: 0.22, env: 0.25, exposure: 1.02, fog: 0.0038, led: 0.75, bloom: 0.85, beams: 0.16, screenBounce: 1.25, vip: 0.4, vig: 0.56 },
-  vip:      { sun: 0.25, rim: 0.18, hemi: 0.28, env: 0.35, exposure: 1.0,  fog: 0.0032, led: 0.8,  bloom: 0.82, beams: 0.14, screenBounce: 1.05, vip: 1.0, vig: 0.5  },
-  booked:   { sun: 0.45, rim: 0.28, hemi: 0.36, env: 0.38, exposure: 1.04, fog: 0.0026, led: 1.0,  bloom: 0.92, beams: 0.15, screenBounce: 1.1,  vip: 0.6, vig: 0.54 },
+  door:     { sun: 0.45, rim: 0.25, hemi: 0.36, env: 0.45, exposure: 1.02, fog: 0.0032, led: 1.05, bloom: 0.85, beams: 0.14, screenBounce: 1.05, vig: 0.54 },
+  overview: { sun: 2.15, rim: 0.65, hemi: 0.88, env: 0.55, exposure: 1.04, fog: 0.0012, led: 1.1,  bloom: 0.65, beams: 0.0,  screenBounce: 0.45, vig: 0.5  },
+  zone:     { sun: 1.15, rim: 0.5,  hemi: 0.5,  env: 0.45, exposure: 0.98, fog: 0.0022, led: 1.1,  bloom: 0.72, beams: 0.08, screenBounce: 0.75, vig: 0.5  },
+  block:    { sun: 1.25, rim: 0.55, hemi: 0.55, env: 0.5,  exposure: 1.0,  fog: 0.0020, led: 1.05, bloom: 0.68, beams: 0.08, screenBounce: 0.72, vig: 0.48 },
+  seat:     { sun: 0.16, rim: 0.12, hemi: 0.22, env: 0.25, exposure: 1.02, fog: 0.0038, led: 0.75, bloom: 0.85, beams: 0.16, screenBounce: 1.25, vig: 0.56 },
+  booked:   { sun: 0.45, rim: 0.28, hemi: 0.36, env: 0.38, exposure: 1.04, fog: 0.0026, led: 1.0,  bloom: 0.92, beams: 0.15, screenBounce: 1.1,  vig: 0.54 },
 };
 
 export class MoodController {
@@ -77,7 +76,6 @@ export class MoodController {
       if (x.beams) x.beams.visible = c.beams > 0.002;
     }
     if (x.screen) x.screen.setBounceLevel(c.screenBounce);
-    if (x.vip) x.vip.setLightLevel(c.vip);
   }
 }
 

@@ -69,6 +69,7 @@ button { font: inherit; color: inherit; }
 #ui > .cinema-bar.on,
 #ui > .venue-pop.on,
 #ui > .qty-pop.on,
+#ui > .seat-switcher.on,
 #ui > .back.on,
 #ui > .ticket-wrap.on,
 #ui > .actions.on,
@@ -257,6 +258,33 @@ button { font: inherit; color: inherit; }
 .pill.pop { animation: pillPop .45s cubic-bezier(.2,.9,.3,1.4); }
 @keyframes pillPop { 40% { transform: translate(-50%, 0) scale(1.07); } }
 
+/* Multi-seat preview switcher */
+.seat-switcher {
+  position: absolute; left: 50%; top: 76px; transform: translate(-50%, -10px);
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center;
+  max-width: min(760px, calc(100vw - 220px));
+  padding: 7px 12px; border-radius: 999px;
+  background: var(--glass); border: 1px solid rgba(255,255,255,0.2);
+  backdrop-filter: blur(16px) saturate(1.3); -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  box-shadow: 0 12px 34px rgba(0,0,0,0.45);
+  opacity: 0; pointer-events: none; transition: opacity .35s, transform .35s;
+}
+.seat-switcher.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.ss-lbl { font: 700 10px/1 var(--ui-font); letter-spacing: 0.12em; color: var(--mute); text-transform: uppercase; padding: 0 4px; white-space: nowrap; }
+.ss-chip {
+  padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2);
+  background: rgba(255,255,255,0.06); color: #eef2ff; font: 700 11px/1 var(--ui-font);
+  cursor: pointer; transition: background .15s, border-color .15s, transform .12s; white-space: nowrap;
+}
+.ss-chip:hover { background: rgba(243, 195, 75, 0.22); border-color: rgba(243, 195, 75, 0.7); transform: translateY(-1px); }
+.ss-chip.on { background: var(--gold); border-color: #ffe8a3; color: #1b1404; box-shadow: 0 0 14px rgba(243, 195, 75, 0.45); }
+.ss-nav {
+  width: 26px; height: 26px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.22);
+  background: rgba(255,255,255,0.08); color: #fff; font: 700 13px/1 var(--ui-font);
+  display: grid; place-items: center; cursor: pointer; transition: background .15s;
+}
+.ss-nav:hover { background: rgba(255,255,255,0.22); }
+
 /* action buttons */
 .actions { position: absolute; left: 50%; bottom: clamp(42px, 5.5vh, 62px); transform: translateX(-50%); display: flex; gap: 12px; pointer-events: none; }
 .actions.on { pointer-events: auto; }
@@ -413,11 +441,6 @@ button { font: inherit; color: inherit; }
 .t-scan { position: absolute; inset: 0; z-index: 4; border-radius: 1.2em; pointer-events: none; overflow: hidden; }
 .t-scan::before { content: ''; position: absolute; top: -50%; bottom: -50%; width: 30%; left: -40%; background: linear-gradient(100deg, transparent, rgba(255,255,255,0.22), transparent); transform: rotate(12deg); animation: scan 4.5s 1.2s ease-in-out infinite; }
 @keyframes scan { 0% { left: -40%; } 30%, 100% { left: 130%; } }
-.ticket.vip .t-main { background: linear-gradient(140deg, #141416 0%, #0b0b0d 60%, #121214 100%); border-color: rgba(214, 180, 110, 0.45); }
-.ticket.vip .t-stub { background: linear-gradient(160deg, #18181b, #0d0d0f); border-color: rgba(214, 180, 110, 0.45); }
-.ticket.vip .t-main::after { background: repeating-linear-gradient(-62deg, rgba(232, 200, 140, 0.22) 0 1px, transparent 1px 0.5em); }
-.ticket.vip .t-stub::before { background: repeating-linear-gradient(-62deg, rgba(232, 200, 140, 0.1) 0 1px, transparent 1px 0.5em); }
-.ticket.vip .t-edge { background: linear-gradient(180deg, #fff1c6, #c9a45a, #fff7de, #b48b3c, #fff1c6); background-size: 100% 300%; box-shadow: 0 0 12px rgba(255, 220, 150, 0.7); }
 .ticket.booked .t-main { background: linear-gradient(125deg, #0d0d10 0%, #121216 38%, #2b1f4a 58%, #1b3b3a 76%, #0e0e12 100%); }
 .ticket.booked .t-sheen { opacity: 0.6; animation: foil 5s linear infinite; }
 @keyframes foil { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
@@ -460,6 +483,7 @@ button { font: inherit; color: inherit; }
   .tip { min-width: 180px; }
   .tip .r2 { font-size: 18px; }
   .step { top: 88px; }
+  .seat-switcher { top: 112px; max-width: 92vw; border-radius: 16px; }
   .logo { display: none; }
   .back { top: 68px; }
 }

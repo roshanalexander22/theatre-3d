@@ -10,7 +10,7 @@ export function createHud() {
   mountEmblems();
   $('.logo-cap').textContent = 'BOOKMYSHOW 3D';
 
-  const step = $('#step'), tip = $('#tip'), legend = $('#legend'), pill = $('#pill');
+  const step = $('#step'), tip = $('#tip'), legend = $('#legend'), pill = $('#pill'), seatSwitcher = $('#seatSwitcher');
   const actions = $('#actions'), back = $('#back'), hint = $('#hint');
   const intro = $('#intro'), cinemaBar = $('#cinemaBar'), venuePop = $('#venuePopover'), qtyPop = $('#qtyPopover');
   let stepTimer = 0, curStep = '';
@@ -208,6 +208,32 @@ export function createHud() {
       }, a0delay(list));
     },
     back(on, fn) { back.classList.toggle('on', on); back.onclick = fn ? (e) => { e.stopPropagation(); fn(); } : null; },
+    seatSwitcher(seats, activeIdx, onPickIdx) {
+      if (!seatSwitcher) return;
+      if (!seats || seats.length <= 1) {
+        seatSwitcher.classList.remove('on');
+        seatSwitcher.innerHTML = '';
+        return;
+      }
+      const n = seats.length;
+      seatSwitcher.innerHTML = `
+        <span class="ss-lbl">View from</span>
+        <button type="button" class="ss-nav" data-dir="-1" title="Previous seat (←)">‹</button>
+        ${seats.map((s, i) => `<button type="button" class="ss-chip ${i === activeIdx ? 'on' : ''}" data-idx="${i}">${s.row}${s.num}</button>`).join('')}
+        <button type="button" class="ss-nav" data-dir="1" title="Next seat (→)">›</button>
+      `;
+      seatSwitcher.querySelectorAll('.ss-chip').forEach((btn) => {
+        btn.onclick = (e) => { e.stopPropagation(); onPickIdx && onPickIdx(Number(btn.dataset.idx)); };
+      });
+      seatSwitcher.querySelectorAll('.ss-nav').forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const dir = Number(btn.dataset.dir);
+          onPickIdx && onPickIdx((activeIdx + dir + n) % n);
+        };
+      });
+      seatSwitcher.classList.add('on');
+    },
     hint(txt) { if (txt) hint.textContent = txt; hint.classList.toggle('on', !!txt); },
     loader(p, label) {
       $('.ld-fill').style.width = Math.round(p * 100) + '%';
@@ -234,9 +260,5 @@ export const tips = {
   seat(s) {
     return `<div class="r2">Row ${s.row} · Seat ${s.num}</div>
       <div class="r3"><span class="st ${s.free ? '' : 'taken'}"><i></i>${s.free ? 'Available' : 'Sold'}</span><span>${money(s.price)}</span></div>`;
-  },
-  vip(c) {
-    return `<div class="r2">Skybox Row ${c.row} · Seat ${c.num}</div>
-      <div class="r3"><span class="st ${c.booked ? 'taken' : ''}"><i></i>${c.booked ? 'Sold' : 'Royal Skybox'}</span><span>${c.booked ? '' : money(c.price)}</span></div>`;
   },
 };

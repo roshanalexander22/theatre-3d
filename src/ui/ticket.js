@@ -6,22 +6,24 @@ import { rng } from '../world/layout.js';
 import { drawMoviePoster } from '../world/textures.js';
 import { MOVIES } from '../world/theatres.js';
 
-function drawTheatreMap(cv, { layout, seat, seats, vip }) {
+function drawTheatreMap(cv, { layout, seat, seats, previewSeat }) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const W = 220, H = 190;
   cv.width = W * dpr; cv.height = H * dpr;
   const c = cv.getContext('2d');
   c.scale(dpr, dpr);
 
-  c.fillStyle = vip ? '#141418' : '#11194f';
+  c.fillStyle = '#11194f';
   c.beginPath(); c.roundRect(8, 8, W - 16, H - 16, 14); c.fill();
-  c.strokeStyle = vip ? 'rgba(220,185,110,0.65)' : 'rgba(170,195,255,0.55)';
+  c.strokeStyle = 'rgba(170,195,255,0.55)';
   c.lineWidth = 1.5;
   c.stroke();
 
   if (layout && layout.ROWS) {
     const selList = Array.isArray(seats) && seats.length ? seats : (seat ? [seat] : []);
+    const active = previewSeat || seat || selList[0];
     const selKeys = new Set(selList.map((s) => `${s.row}:${s.col}`));
+    const activeKey = active ? `${active.row}:${active.col}` : '';
     const rows = layout.ROWS;
     const totalCols = layout.HALL.totalCols || 28;
     const padX = 24, padTop = 20, padBot = 36;
@@ -31,15 +33,21 @@ function drawTheatreMap(cv, { layout, seat, seats, vip }) {
     const y0 = padTop + Math.max(0, (H - padTop - padBot - totalRowsH) * 0.45);
 
     const selPts = [];
+    let activePt = null;
     rows.forEach((r, rIdx) => {
       const y = y0 + rIdx * cellH;
       for (const col of r.cols) {
         const x = padX + (col - 1) * cellW;
         const isAvail = r.avail?.includes(col);
-        const isSel = !vip && selKeys.has(`${r.row}:${col}`);
-        c.fillStyle = isSel ? '#ff8a1f' : isAvail ? '#22c38e' : 'rgba(255,255,255,0.22)';
+        const key = `${r.row}:${col}`;
+        const isSel = selKeys.has(key);
+        c.fillStyle = isSel ? (key === activeKey ? '#ff8a1f' : '#ffd24c') : isAvail ? '#22c38e' : 'rgba(255,255,255,0.22)';
         c.fillRect(x + 0.5, y + 0.5, Math.max(2, cellW - 1.2), Math.max(2, cellH - 1.4));
-        if (isSel) selPts.push([x + cellW / 2, y + cellH / 2]);
+        if (isSel) {
+          const pt = [x + cellW / 2, y + cellH / 2];
+          selPts.push(pt);
+          if (key === activeKey) activePt = pt;
+        }
       }
     });
 
@@ -49,24 +57,21 @@ function drawTheatreMap(cv, { layout, seat, seats, vip }) {
     c.closePath();
     c.fillStyle = '#7ad7ff'; c.fill();
 
-    if (vip) {
-      const vipCount = Math.max(1, selList.length);
-      for (let vi = 0; vi < vipCount; vi++) {
-        selPts.push([W / 2 + (vi - (vipCount - 1) / 2) * 14, y0 - 4]);
-      }
-    }
-    if (!selPts.length) selPts.push([W / 2, 26]);
-
-    c.strokeStyle = 'rgba(255, 160, 60, 0.75)'; c.lineWidth = 1.4; c.setLineDash([3, 3]);
-    for (const [sx, sy] of selPts) {
+    const sightPts = activePt ? [activePt] : (selPts.length ? selPts : [[W / 2, 26]]);
+    c.strokeStyle = 'rgba(255, 160, 60, 0.8)'; c.lineWidth = 1.4; c.setLineDash([3, 3]);
+    for (const [sx, sy] of sightPts) {
       c.beginPath(); c.moveTo(sx, sy); c.lineTo(W / 2, scrY); c.stroke();
     }
     c.setLineDash([]);
 
     for (const [sx, sy] of selPts) {
-      c.shadowColor = '#ff7a1a'; c.shadowBlur = 10;
-      c.fillStyle = '#ff922b'; c.fillRect(sx - 4, sy - 4, 8, 8);
-      c.shadowBlur = 0; c.strokeStyle = '#fff'; c.lineWidth = 1.2; c.strokeRect(sx - 4, sy - 4, 8, 8);
+      const isAct = activePt && sx === activePt[0] && sy === activePt[1];
+      c.shadowColor = isAct ? '#ff7a1a' : '#f3c34b'; c.shadowBlur = isAct ? 10 : 5;
+      c.fillStyle = isAct ? '#ff922b' : '#ffd24c';
+      const sz = isAct ? 8 : 6;
+      c.fillRect(sx - sz / 2, sy - sz / 2, sz, sz);
+      c.shadowBlur = 0; c.strokeStyle = '#fff'; c.lineWidth = isAct ? 1.4 : 0.9;
+      c.strokeRect(sx - sz / 2, sy - sz / 2, sz, sz);
     }
   }
 }
@@ -112,7 +117,7 @@ export function createTicket(wrap) {
 
   function build(d) {
     const el = document.createElement('div');
-    el.className = 'ticket' + (d.vip ? ' vip' : '');
+    el.className = 'ticket';
     el.innerHTML = `
       <div class="t-main">
         <div class="t-head">
@@ -144,6 +149,10 @@ export function createTicket(wrap) {
 
   return {
     get shown() { return shown; },
+    updateMap(mapData) {
+      const cv = card?.querySelector('.t-map canvas');
+      if (cv && mapData) drawTheatreMap(cv, mapData);
+    },
     show(d, { docked = false } = {}) {
       if (card) card.remove();
       card = build(d);

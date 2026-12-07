@@ -1,7 +1,7 @@
 // Cinematic Camera Rig for Theatre 3D:
 // Interior entry through the open auditorium doors -> smooth rise into top-down BookMyShow-matching
 // zone picker -> monotonic stage-front zone view -> monotonic block zoom -> first-person seat POV
-// facing the playing movie screen -> Royal Skybox VIP lounge -> wide cinema booking panorama.
+// facing the playing movie screen (with smooth lateral seat-to-seat switching) -> wide panorama.
 import * as THREE from 'three';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -239,24 +239,6 @@ export class CameraRig {
     return lookPose(eye, target, this.narrow ? 68 : 54);
   }
 
-  vipFront(vip) {
-    const a = vip.anchors.front;
-    const pos = a.pos.clone();
-    if (this.narrow) pos.z += 2.2;
-    return lookPose(pos, a.target, this.narrow ? 60 : 42);
-  }
-  vipChairClose(c) {
-    const p = c.group.position;
-    const pos = new THREE.Vector3(p.x + 0.65, c.floorY + 1.4, p.z + 1.65);
-    return lookPose(pos, new THREE.Vector3(p.x, c.floorY + 0.65, p.z), this.narrow ? 58 : 42);
-  }
-  vipPov(c) {
-    const H = this.hall;
-    const p = c.group.position;
-    const eye = new THREE.Vector3(p.x, c.floorY + 1.24, p.z + 0.1);
-    return lookPose(eye, new THREE.Vector3(0, H.screenCenterY - 0.3, H.screenZ), this.narrow ? 68 : 54);
-  }
-
   // Dramatic wide interior panorama overlooking the audience and glowing movie screen for confirmation
   bookedPanorama() {
     const H = this.hall;
@@ -390,34 +372,17 @@ export class CameraRig {
     });
   }
 
-  toVip(vip, onDone) {
-    this.clear();
-    const to = this.vipFront(vip);
-    this.mode = 'transition';
-    this.fly(to, {
-      dur: 1.6,
-      easing: ease.cine,
-      c1: (p0, _d, dist, p3) => p0.clone().lerp(p3, 0.34).add(new THREE.Vector3(0, dist * 0.1, 0)),
-      c2: (_p3, _d, _l, p0) => p0.clone().lerp(to.pos, 0.72),
-      orientEase: (t) => ease.inOutSine(t),
-      onDone: () => { this.mode = 'vip'; this.base = to; onDone && onDone(); },
-    });
-  }
-
-  toVipSeat(c, onDone, onMid) {
+  // Smooth lateral glide directly from one selected seat's POV to another selected seat
+  switchSeatPov(seat, onDone) {
     this.clear();
     this.mode = 'transition';
-    const close = this.vipChairClose(c), pov = this.vipPov(c);
-    this.fly(close, {
-      dur: 1.1,
-      easing: ease.inOutCubic,
-      onDone: () => onMid && onMid(),
-    });
+    const pov = this.seatPose(seat);
     this.fly(pov, {
-      dur: 1.35,
+      dur: 0.78,
       easing: ease.inOutCubic,
-      orientEase: (t) => ease.inOutSine(clamp((t - 0.05) / 0.85, 0, 1)),
-      onDone: () => { this.mode = 'vipSeat'; this.base = pov; onDone && onDone(); },
+      c1: (p0, _d, _l, p3) => p0.clone().lerp(p3, 0.35).add(new THREE.Vector3(0, 0.18, -0.15)),
+      c2: (_p3, _d, _l, p0) => p0.clone().lerp(pov.pos, 0.72).add(new THREE.Vector3(0, 0.1, -0.08)),
+      onDone: () => { this.mode = 'seat'; this.base = pov; onDone && onDone(); },
     });
   }
 
@@ -447,7 +412,7 @@ export class CameraRig {
     this.look.yaw += dx * k; this.look.pitch += dy * k;
   }
   dragEnd() { this.look.drag = false; }
-  zoom(delta) { if (this.mode === 'seat' || this.mode === 'vipSeat') this.fovZoom = clamp(this.fovZoom + delta * 0.02, -22, 16); }
+  zoom(delta) { if (this.mode === 'seat') this.fovZoom = clamp(this.fovZoom + delta * 0.02, -22, 16); }
 
   update(dt) {
     this.time += dt;
@@ -477,22 +442,22 @@ export class CameraRig {
         const tx = this.pSmooth.x * 0.9, tz = this.pSmooth.y * 0.7;
         const pos = b.pos.clone().add(new THREE.Vector3(tx, Math.sin(this.time * 0.4) * 0.14, -tz));
         this._ease({ pos, yaw: b.yaw + this.pSmooth.x * -0.012, pitch: b.pitch, fov: b.fov }, dt, 4);
-      } else if (m === 'zone' || m === 'block' || m === 'vip' || m === 'booked') {
+      } else if (m === 'zone' || m === 'block' || m === 'booked') {
         const fwd = forward(b.yaw, b.pitch);
         const right = new THREE.Vector3().crossVectors(fwd, UP).normalize();
-        const amp = m === 'zone' ? 0.7 : m === 'vip' ? 0.4 : m === 'booked' ? 0.6 : 0.45;
+        const amp = m === 'zone' ? 0.7 : m === 'booked' ? 0.6 : 0.45;
         const sway = new THREE.Vector3(Math.sin(this.time * 0.3) * 0.08, Math.sin(this.time * 0.45) * 0.05, 0);
         const pos = b.pos.clone().addScaledVector(right, this.pSmooth.x * amp + sway.x).add(new THREE.Vector3(0, this.pSmooth.y * amp * 0.35 + sway.y, 0));
         const lp = lookPose(pos, b.target, b.fov);
         this._ease(lp, dt, 4.5);
-      } else if (m === 'seat' || m === 'vipSeat') {
+      } else if (m === 'seat') {
         const L = this.look;
         if (!L.drag) {
           L.yaw += L.vy * dt; L.pitch += L.vp * dt;
           const damp = Math.exp(-dt * 4.5);
           L.vy *= damp; L.vp *= damp;
         }
-        L.yaw = clamp(L.yaw, -2.4, 2.4);
+        L.yaw = clamp(L.yaw, -Math.PI, Math.PI);
         L.pitch = clamp(L.pitch, -0.55, 0.85);
         const breathe = new THREE.Vector3(Math.sin(this.time * 0.7) * 0.005, Math.sin(this.time * 1.1) * 0.006, 0);
         this._ease({

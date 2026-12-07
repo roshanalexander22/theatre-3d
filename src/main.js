@@ -8,7 +8,6 @@ import { setAnisotropy } from './world/textures.js';
 import { buildAuditorium } from './world/auditorium.js';
 import { buildScreen } from './world/screen.js';
 import { buildAudience } from './world/audience.js';
-import { buildVip } from './world/vip.js';
 import { buildLights, MoodController, captureEnvironment } from './world/lighting.js';
 import { createPost } from './core/post.js';
 import { CameraRig } from './core/camera.js';
@@ -97,8 +96,37 @@ async function boot() {
   const initSt = SHOWTIMES.find((s) => s.id === curShowtimeId) || SHOWTIMES[3];
   const initMode = curSpec.id === 'vanitha' ? initSt.mode : 'exact';
 
+  const bookedStore = new Map();
+  const bookingKey = (specId = curSpec.id, stId = curShowtimeId) => `${specId}:${stId}`;
+
+  function recomputeAvailability() {
+    for (const r of layout.ROWS) {
+      r.avail = (r.seats || []).filter((s) => s.free).map((s) => s.col);
+    }
+    for (const b of layout.BLOCKS) {
+      b.left = layout.SEATS.slice(b.start, b.start + b.count).filter((s) => s.free).length;
+    }
+    for (const z of layout.ZONES) {
+      z.left = z.blocks.reduce((sum, b) => sum + b.left, 0);
+    }
+    for (const t of layout.TIERS) {
+      t.left = layout.ZONES.filter((z) => z.tier === t.idx).reduce((sum, z) => sum + z.left, 0);
+    }
+    layout.HALL.totalFree = layout.SEATS.filter((s) => s.free).length;
+  }
+
+  function applyStoredBookings() {
+    const filled = bookedStore.get(bookingKey());
+    if (!filled || !filled.size) return;
+    for (const s of layout.SEATS) {
+      if (filled.has(`${s.row}:${s.col}`)) s.free = false;
+    }
+    recomputeAvailability();
+  }
+
   await progress(0.22, 'Compiling 2D seat layout');
   let layout = buildTheatreLayout(curSpec, initMode);
+  applyStoredBookings();
 
   await progress(0.38, 'Building cinema hall & entry doors');
   let auditorium = buildAuditorium(layout);
@@ -108,13 +136,9 @@ async function boot() {
   let screen = buildScreen(layout.HALL, curMovie);
   scene.add(screen.group);
 
-  await progress(0.70, 'Seating animated audience');
+  await progress(0.74, 'Seating animated audience');
   let audience = buildAudience(layout);
   scene.add(audience.group);
-
-  await progress(0.82, 'Dressing Royal Skybox');
-  let vip = buildVip(layout.HALL);
-  scene.add(vip.group);
 
   await progress(0.88, 'Switching on house lights');
   const lights = buildLights(scene);
@@ -133,7 +157,6 @@ async function boot() {
     beamMat: auditorium.beamMat,
     beams: auditorium.beams,
     screen,
-    vip,
   });
 
   // Image-based reflections captured from inside the cinema hall
@@ -154,18 +177,15 @@ async function boot() {
     block: null,
     seat: null,
     seats: [],
-    chair: null,
-    chairs: [],
+    previewIdx: 0,
     targetQty: urlQty,
     hoverZone: null,
     hoverBlock: null,
     hoverSeat: null,
-    hoverChair: null,
     catOn: 0,
     hoverAmt: 0,
     ceilA: 1,
     tip: null,
-    bookingSource: null,
   };
 
   function sortSeats(list) {
@@ -249,19 +269,6 @@ async function boot() {
         hud.actions(null);
         hud.hint(mouse.touch ? 'Tap green seats (max 10)' : 'Green seats are available · click seats to add up to 10 tickets');
       }
-    } else if (state.step === 'vip') {
-      const n = state.chairs.length;
-      if (n > 0) {
-        const total = seatTotalPrice(state.chairs);
-        hud.pill(true, `VIP Skybox · ${money(total)}`, formatSeatSummary(state.chairs), true, { count: n, aboveActions: true });
-        hud.actions([
-          { label: 'Clear', kind: 'ghost', onClick: () => { state.chairs = []; state.chair = null; vip.chairs.forEach((o) => vip.setChair(o, { sel: false })); refreshStepSelectionUi(); } },
-          { label: `Preview Screen (${n})`, kind: 'gold', onClick: () => goVipSeat(state.chairs) },
-        ]);
-      } else {
-        hud.pill(true, 'Your VIP recliner', 'Pick an orange recliner', false, { count: 1, aboveActions: false });
-        hud.actions(null);
-      }
     }
   }
 
@@ -277,7 +284,14 @@ async function boot() {
       }
       toggleSeatSelection(s);
       if (state.step === 'seat' && state.seats.length) {
-        ticket.show(seatTicket(state.seats), { docked: true });
+        state.previewIdx = Math.max(0, state.seats.findIndex((x) => x.i === s.i));
+        const activeSeat = state.seats[state.previewIdx] || state.seats[0];
+        ticket.show(seatTicket(state.seats, activeSeat), { docked: true });
+        hud.seatSwitcher(state.seats, state.previewIdx, previewSeatAtIndex);
+        rig.switchSeatPov(activeSeat);
+      } else if (state.step === 'seat' && !state.seats.length) {
+        ticket.hide(); hud.actions(null); hud.seatSwitcher(null);
+        state.block ? goBlock(state.block) : goOverview();
       } else if (state.step !== 'block' && state.seats.length) {
         state.zone = layout.ZONES[s.zone];
         state.block = layout.BLOCKS[s.block];
@@ -285,7 +299,7 @@ async function boot() {
       }
     },
     onHoverSeat(s) {
-      if (state.step === 'seat' || state.step === 'vipSeat' || state.step === 'booked') return;
+      if (state.step === 'seat' || state.step === 'booked') return;
       const U = audience.uniforms;
       if (!s) {
         U.uHoverSeat.value = -1;
@@ -309,8 +323,9 @@ async function boot() {
     curMovie = MOVIES[movieId];
     screen.setMovie(curMovie);
     syncHudMeta();
-    if (state.step === 'seat' && state.seats.length) ticket.show(seatTicket(state.seats), { docked: true });
-    else if (state.step === 'vipSeat' && state.chairs.length) ticket.show(vipTicket(state.chairs), { docked: true });
+    if (state.step === 'seat' && state.seats.length) {
+      ticket.show(seatTicket(state.seats, state.seats[state.previewIdx]), { docked: true });
+    }
   }
 
   function switchTheatre(theatreId) {
@@ -349,36 +364,35 @@ async function boot() {
     const wasInside = state.step !== 'zones';
     ticket.hide({ glitch: false });
     hud.actions(null);
+    hud.seatSwitcher(null);
 
     scene.remove(auditorium.group); disposeHierarchy(auditorium.group);
     scene.remove(screen.group); disposeHierarchy(screen.group);
     scene.remove(audience.group); disposeHierarchy(audience.group);
-    scene.remove(vip.group); disposeHierarchy(vip.group);
 
     curSpec = newSpec;
     layout = buildTheatreLayout(newSpec, showtimeMode);
+    applyStoredBookings();
     auditorium = buildAuditorium(layout);
     screen = buildScreen(layout.HALL, curMovie);
     audience = buildAudience(layout);
-    vip = buildVip(layout.HALL);
 
-    scene.add(auditorium.group, screen.group, audience.group, vip.group);
+    scene.add(auditorium.group, screen.group, audience.group);
 
     lights.updateShadowBounds(layout.HALL);
     mood.x.ledMaterials = collectLedMats();
     mood.x.beamMat = auditorium.beamMat;
     mood.x.beams = auditorium.beams;
     mood.x.screen = screen;
-    mood.x.vip = vip;
     mood.apply();
 
     rig.setHall(layout.HALL);
     renderer.shadowMap.needsUpdate = true;
 
-    state.zone = state.block = state.seat = state.chair = null;
+    state.zone = state.block = state.seat = null;
     state.seats = [];
-    state.chairs = [];
-    state.hoverZone = state.hoverBlock = state.hoverSeat = state.hoverChair = null;
+    state.previewIdx = 0;
+    state.hoverZone = state.hoverBlock = state.hoverSeat = null;
     syncHudMeta();
 
     if (wasInside) {
@@ -387,7 +401,7 @@ async function boot() {
       hud.step('STEP 1 OF 3', 'Choose a section');
       hud.legend(true);
     }
-    if (window.__theatre) Object.assign(window.__theatre, { layout, auditorium, screen, audience, vip });
+    if (window.__theatre) Object.assign(window.__theatre, { layout, auditorium, screen, audience });
   }
 
   // ---------------------------------------------------------------- helpers & picking
@@ -562,28 +576,6 @@ async function boot() {
     return pickNearestSeatInList(layout.SEATS, 14, b.idx);
   }
 
-  function pickChairAt() {
-    rayFromMouse();
-    const hits = raycaster.intersectObjects(vip.chairs.map((c) => c.group), true);
-    for (const h of hits) {
-      let obj = h.object;
-      while (obj) {
-        if (obj.userData?.chair) return obj.userData.chair;
-        obj = obj.parent;
-      }
-    }
-    let best = null, bd = Infinity;
-    for (const c of vip.chairs) {
-      boxTmp.setFromObject(c.group).expandByScalar(0.1);
-      const hit = raycaster.ray.intersectBox(boxTmp, hitPtTmp);
-      if (hit) {
-        const d = hit.distanceTo(camera.position);
-        if (d < bd) { bd = d; best = c; }
-      }
-    }
-    return best;
-  }
-
   // ---------------------------------------------------------------- navigation
   function goOverview({ arrived = false } = {}) {
     const U = audience.uniforms;
@@ -595,6 +587,7 @@ async function boot() {
     U.uHoverBlock.value = -1; U.uSelBlock.value = -1;
     syncSeatSelectionUi();
     setTip(null);
+    hud.seatSwitcher(null);
     hud.pill(false); hud.actions(null); hud.back(false);
     const arrive = () => {
       hud.bar(true);
@@ -621,6 +614,7 @@ async function boot() {
     U.uActiveBlock.value = -1; U.uHoverSeat.value = -1; U.uSelBlock.value = -1;
     syncSeatSelectionUi();
     setTip(null);
+    hud.seatSwitcher(null);
     hud.step('', ''); hud.hint(''); hud.pill(false); hud.actions(null);
     hud.back(true, () => goOverview());
     mood.set('zone', 1.6);
@@ -644,6 +638,7 @@ async function boot() {
     U.uActiveBlock.value = b.idx;
     syncSeatSelectionUi();
     setTip(null);
+    hud.seatSwitcher(null);
     hud.legend(false); hud.hint(''); hud.actions(null); hud.step('', '');
     hud.back(true, () => goZone(state.zone));
     mood.set('block', 1.6);
@@ -683,7 +678,7 @@ async function boot() {
     }
   }
 
-  function seatTicket(seatsInput) {
+  function seatTicket(seatsInput, previewSeat = null) {
     const seats = sortSeats(Array.isArray(seatsInput) ? seatsInput : (seatsInput ? [seatsInput] : []));
     const first = seats[0];
     const sectionNames = [...new Set(seats.map((x) => layout.BLOCKS[x.block].zoneName))];
@@ -707,137 +702,86 @@ async function boot() {
       venue: curSpec.name,
       qty: n === 1 ? '1 TICKET' : `${n} TICKETS`,
       credit: 'BOOKMYSHOW 3D',
-      map: { layout, seat: first, seats, vip: false },
+      map: { layout, seat: first, seats, previewSeat: previewSeat || first },
       seed: 100 + seats.reduce((acc, x) => acc + x.i, 0),
     };
   }
 
-  function vipTicket(chairsInput) {
-    const chairs = Array.isArray(chairsInput) ? chairsInput : (chairsInput ? [chairsInput] : []);
-    const first = chairs[0];
-    const n = chairs.length;
-    const total = seatTotalPrice(chairs);
-    const stObj = SHOWTIMES.find((x) => x.id === curShowtimeId) || SHOWTIMES[3];
-    const timeStr = curSpec.id === 'vanitha' ? stObj.time : '07:00 PM';
-    const shortDate = curSpec.date.replace(/December/i, 'Dec').replace(/,\s*2026/, '');
-    return {
-      vip: true,
-      kicker: `VIP SKYBOX · ${layout.HALL.profile.badge}`,
-      movie: curMovie,
-      movieTitle: curMovie.title,
-      badge: 'ROYAL SKYBOX',
-      showtimeLine: `${shortDate} · ${timeStr}`,
-      fields: [
-        ['Section', 'Royal Skybox'],
-        [n > 1 ? `Seats (${n})` : 'Row · Seat', n > 1 ? formatSeatSummary(chairs) : `${first.row} · ${first.num}`],
-        ['Showtime', timeStr],
-        ['Total', money(total)],
-      ],
-      venue: curSpec.name,
-      qty: n === 1 ? CONFIG.vip.label : `${n} VIP TICKETS`,
-      credit: 'BOOKMYSHOW 3D',
-      map: { layout, seat: null, seats: chairs, vip: true },
-      seed: 900 + chairs.reduce((acc, x) => acc + x.idx, 0),
-    };
+  function previewSeatAtIndex(idx) {
+    if (!state.seats.length || state.step !== 'seat') return;
+    const clamped = ((idx % state.seats.length) + state.seats.length) % state.seats.length;
+    state.previewIdx = clamped;
+    const targetSeat = state.seats[clamped];
+    hud.seatSwitcher(state.seats, clamped, previewSeatAtIndex);
+    ticket.updateMap({ layout, seat: state.seats[0], seats: state.seats, previewSeat: targetSeat });
+    rig.switchSeatPov(targetSeat);
   }
 
-  function goSeat(seatsInput) {
+  function goSeat(seatsInput, startIdx = 0) {
     const seats = sortSeats(Array.isArray(seatsInput) ? seatsInput : (seatsInput ? [seatsInput] : state.seats));
     if (!seats.length) return;
     state.seats = seats;
+    state.previewIdx = clamp(startIdx, 0, seats.length - 1);
     syncSeatSelectionUi();
-    const focal = seats[Math.floor(seats.length / 2)];
+    const focal = seats[state.previewIdx];
     state.step = 'seat';
-    state.bookingSource = 'seat';
     setTip(null);
     hud.closePopovers();
     hud.step('', ''); hud.hint(''); hud.pill(false); hud.legend(false);
+    hud.seatSwitcher(null);
     hud.back(true, () => {
-      ticket.hide(); hud.actions(null);
+      ticket.hide(); hud.actions(null); hud.seatSwitcher(null);
       if (state.block) goBlock(state.block);
       else goOverview();
     });
     mood.set('seat', 1.5);
     rig.toSeat(focal, () => {
-      // Dock holographic ticket gracefully at bottom-left so the playing movie screen stays 100% clear!
-      ticket.show(seatTicket(state.seats), { docked: true });
+      // Dock holographic ticket bottom-left so playing screen stays 100% clear; expose seat switcher when > 1 seat!
+      ticket.show(seatTicket(state.seats, focal), { docked: true });
+      hud.seatSwitcher(state.seats, state.previewIdx, previewSeatAtIndex);
       const n = state.seats.length;
       const list = [
-        { label: 'Modify seats', kind: 'ghost', onClick: () => { ticket.hide(); state.block ? goBlock(state.block) : goOverview(); } },
-        { label: 'Explore Royal Skybox', kind: 'ghost', onClick: () => { ticket.hide(); goVip(); } },
+        { label: 'Modify seats', kind: 'ghost', onClick: () => { ticket.hide(); hud.seatSwitcher(null); state.block ? goBlock(state.block) : goOverview(); } },
         { label: n > 1 ? `Confirm ${n} Tickets` : 'Confirm Ticket', kind: 'gold', onClick: confirm },
       ];
       list.delay = 850;
       hud.actions(list);
-      hud.hint(mouse.touch ? 'Drag to look around the theatre' : 'Drag to look around · scroll to zoom screen');
+      hud.hint(n > 1 ? 'Drag to look · switch seats above or press ← / → to inspect every view' : (mouse.touch ? 'Drag to look around the theatre' : 'Drag to look around · scroll to zoom screen'));
     });
   }
 
-  function goVip() {
-    const U = audience.uniforms;
-    state.step = 'vip';
-    state.chairs = [];
-    state.chair = null;
-    U.uActiveBlock.value = -1; U.uHoverSeat.value = -1;
-    U.uHoverStand.value = -1; U.uCatStand.value = -1;
-    vip.chairs.forEach((c) => vip.setChair(c, { hover: false, sel: false }));
-    setTip(null);
-    hud.actions(null); hud.step('', ''); hud.hint(''); hud.legend(false);
-    hud.back(true, () => state.seats.length ? goSeat(state.seats) : goOverview());
-    mood.set('vip', 1.4);
-    rig.toVip(vip, () => {
-      hud.step('ROYAL SKYBOX VIP LOUNGE', `Pick up to ${Math.min(MAX_TICKETS, vip.chairs.filter((x) => !x.booked).length)} recliners`);
-      refreshStepSelectionUi();
-      hud.hint(mouse.touch ? 'Tap orange recliners' : 'Orange leather recliners are free · click one or more to select');
-    });
-  }
-
-  function pickChair(c) {
-    if (c.booked) { hud.tip.shake(); return; }
-    const idx = state.chairs.findIndex((x) => x.idx === c.idx);
-    if (idx >= 0) {
-      state.chairs.splice(idx, 1);
-    } else if (state.chairs.length < MAX_TICKETS) {
-      state.chairs.push(c);
-    } else {
-      hud.tip.shake();
-      return;
+  function commitBookedSeats(bookedSeats) {
+    if (!bookedSeats.length) return;
+    const key = bookingKey();
+    let set = bookedStore.get(key);
+    if (!set) { set = new Set(); bookedStore.set(key, set); }
+    for (const s of bookedSeats) {
+      s.free = false;
+      set.add(`${s.row}:${s.col}`);
     }
-    state.chair = state.chairs[0] || null;
-    const selSet = new Set(state.chairs.map((x) => x.idx));
-    vip.chairs.forEach((o) => vip.setChair(o, { sel: selSet.has(o.idx) }));
-    refreshStepSelectionUi();
-  }
+    recomputeAvailability();
 
-  function goVipSeat(chairsInput) {
-    const chairs = Array.isArray(chairsInput) ? chairsInput : (chairsInput ? [chairsInput] : state.chairs);
-    if (!chairs.length) return;
-    state.chairs = chairs;
-    state.chair = chairs[0];
-    const focal = chairs[Math.floor(chairs.length / 2)];
-    state.step = 'vipSeat';
-    state.bookingSource = 'vip';
-    setTip(null);
-    hud.step('', ''); hud.hint(''); hud.pill(false);
-    hud.back(true, () => { ticket.hide(); hud.actions(null); goVip(); });
-    mood.set('vip', 1.4);
-    rig.toVipSeat(focal, () => {
-      ticket.show(vipTicket(state.chairs), { docked: true });
-      const n = state.chairs.length;
-      const list = [
-        { label: 'Modify recliners', kind: 'ghost', onClick: () => { ticket.hide(); goVip(); } },
-        { label: n > 1 ? `Confirm ${n} Tickets` : 'Confirm Ticket', kind: 'gold', onClick: confirm },
-      ];
-      list.delay = 850;
-      hud.actions(list);
-      hud.hint(mouse.touch ? 'Drag to look around' : 'Drag to look around · scroll to zoom screen');
-    });
+    // Rebuild audience mesh immediately so newly booked seats become filled with animated moviegoers!
+    scene.remove(audience.group);
+    disposeHierarchy(audience.group);
+    audience = buildAudience(layout);
+    scene.add(audience.group);
+    renderer.shadowMap.needsUpdate = true;
+
+    syncHudMeta();
+    if (window.__theatre) window.__theatre.audience = audience;
   }
 
   async function confirm() {
+    if (!state.seats.length) return;
     state.step = 'confirm';
-    hud.back(false); hud.hint('');
-    const data = state.bookingSource === 'vip' && state.chairs.length ? vipTicket(state.chairs) : seatTicket(state.seats);
+    hud.back(false); hud.hint(''); hud.seatSwitcher(null);
+    const bookedSeats = [...state.seats];
+    const data = seatTicket(bookedSeats, bookedSeats[state.previewIdx] || bookedSeats[0]);
+    commitBookedSeats(bookedSeats);
+    state.seats = [];
+    state.seat = null;
+    syncSeatSelectionUi();
     await ticket.hide({ glitch: true });
     mood.set('booked', 1.0);
     rig.toBookedPanorama(() => {
@@ -851,9 +795,7 @@ async function boot() {
 
   function restart() {
     state.seats = [];
-    state.chairs = [];
     state.seat = null;
-    state.chair = null;
     syncSeatSelectionUi();
     ticket.hide({ glitch: true });
     goOverview();
@@ -863,9 +805,7 @@ async function boot() {
     const s = state.step;
     if (s === 'zone') goOverview();
     else if (s === 'block') goZone(state.zone);
-    else if (s === 'seat') { ticket.hide(); hud.actions(null); state.block ? goBlock(state.block) : goOverview(); }
-    else if (s === 'vip') state.seats.length ? goSeat(state.seats) : goOverview();
-    else if (s === 'vipSeat') { ticket.hide(); hud.actions(null); goVip(); }
+    else if (s === 'seat') { ticket.hide(); hud.actions(null); hud.seatSwitcher(null); state.block ? goBlock(state.block) : goOverview(); }
   }
 
   // ---------------------------------------------------------------- hover + tip placement
@@ -877,7 +817,6 @@ async function boot() {
       if (state.hoverZone) state.hoverZone = null;
       if (state.hoverBlock) { state.hoverBlock = null; U.uHoverBlock.value = -1; }
       if (state.hoverSeat) { state.hoverSeat = null; U.uHoverSeat.value = -1; blueprint.highlightHover(null); }
-      if (state.hoverChair) { vip.setChair(state.hoverChair, { hover: false }); state.hoverChair = null; }
       setTip(null);
       canvas.classList.remove('pointer');
       return;
@@ -898,11 +837,6 @@ async function boot() {
       U.uHoverSeat.value = s ? s.i : -1;
       blueprint.highlightHover(s);
       if (s) { setTip('seat', s); cursor = s.free; } else setTip(null);
-    } else if (st === 'vip') {
-      const c = pickChairAt();
-      if (state.hoverChair && state.hoverChair !== c) vip.setChair(state.hoverChair, { hover: false });
-      state.hoverChair = c;
-      if (c) { vip.setChair(c, { hover: true }); setTip('vip', c); cursor = !c.booked; } else setTip(null);
     }
     canvas.classList.toggle('pointer', cursor);
   }
@@ -923,9 +857,6 @@ async function boot() {
     } else if (t.kind === 'seat') {
       anchorV.set(o.x, o.y + 1.15, o.z);
       html = tips.seat(o); cls = 'seat';
-    } else if (t.kind === 'vip') {
-      anchorV.copy(o.world).add(new THREE.Vector3(0, 0.9, 0));
-      html = tips.vip(o); cls = 'seat';
     }
     toScreen(anchorV, scr);
     if (!scr.ok) { hud.tip.hide(); return; }
@@ -938,7 +869,7 @@ async function boot() {
     setMouseFromEvent(e);
     mouse.inside = true; mouse.dirty = true;
     if (!mouse.touch) rig.setPointer(mouse.nx, mouse.ny);
-    if (down && (state.step === 'seat' || state.step === 'vipSeat' || state.step === 'booked')) {
+    if (down && (state.step === 'seat' || state.step === 'booked')) {
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) canvas.classList.add('grabbing');
       rig.dragMove(e.clientX, e.clientY);
     }
@@ -949,7 +880,7 @@ async function boot() {
     setMouseFromEvent(e);
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
     canvas.setPointerCapture(e.pointerId);
-    if (state.step === 'seat' || state.step === 'vipSeat') rig.dragStart(e.clientX, e.clientY);
+    if (state.step === 'seat') rig.dragStart(e.clientX, e.clientY);
   });
   canvas.addEventListener('pointerup', (e) => {
     rig.dragEnd();
@@ -971,6 +902,9 @@ async function boot() {
       else back();
     } else if (e.key === 'Backspace' && !['TEXTAREA', 'SELECT', 'INPUT'].includes(document.activeElement?.tagName)) {
       back();
+    } else if (state.step === 'seat' && state.seats.length > 1 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      previewSeatAtIndex(state.previewIdx + (e.key === 'ArrowRight' ? 1 : -1));
     }
   });
 
@@ -979,7 +913,6 @@ async function boot() {
     if (st === 'zones') { const z = pickZone(); if (z) goZone(z); }
     else if (st === 'zone') { const b = pickBlock(); if (b) goBlock(b); }
     else if (st === 'block') { const s = pickSeatAt(); if (s) { setTip('seat', s); pickSeat(s); } }
-    else if (st === 'vip') { const c = pickChairAt(); if (c) { setTip('vip', c); pickChair(c); } }
   }
 
   // ---------------------------------------------------------------- resize + adaptive resolution
@@ -1029,7 +962,6 @@ async function boot() {
     rig.update(dt);
     mood.update(dt);
     screen.update(dt, t);
-    vip.update(dt, t);
 
     auditorium.beamMat.uniforms.uColor.value.copy(screen.movieState.color);
     auditorium.lensMat.emissive.copy(screen.movieState.color);
@@ -1085,7 +1017,7 @@ async function boot() {
 
   function replayIntro() {
     ticket.hide({ glitch: false });
-    hud.actions(null); hud.step('', ''); hud.legend(false); hud.pill(false); hud.back(false); hud.hint(''); hud.bar(false);
+    hud.actions(null); hud.seatSwitcher(null); hud.step('', ''); hud.legend(false); hud.pill(false); hud.back(false); hud.hint(''); hud.bar(false);
     state.step = 'intro'; state.ceilA = 1;
     auditorium.setCeilingFade(1);
     const p = rig.doorStart();
@@ -1153,8 +1085,8 @@ async function boot() {
 
   window.__theatre = {
     replayIntro, rebuildTheatre, scene, camera, rig, renderer, post, mood, lights,
-    layout, auditorium, screen, audience, vip, state, hud, ticket, blueprint,
-    goOverview, goZone, goBlock, goSeat, goVip, goVipSeat, confirm, pickSeat, pickChair,
+    layout, auditorium, screen, audience, state, hud, ticket, blueprint,
+    goOverview, goZone, goBlock, goSeat, previewSeatAtIndex, confirm, pickSeat,
   };
   window.__stadium = window.__theatre;
 }
